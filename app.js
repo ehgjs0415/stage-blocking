@@ -2263,7 +2263,7 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
   }
-  const isNarrow = () => window.innerWidth < 820;
+  const isNarrow = () => window.innerWidth < 1024;
   function closeDrawerIfMobile() {
     if (isNarrow() && !$('#side').classList.contains('collapsed')) { $('#side').classList.add('collapsed'); syncScrim(); }
     $('.topbar').classList.remove('menu-open');
@@ -2287,7 +2287,13 @@
     $('#btnMore').addEventListener('click', (e) => { e.stopPropagation(); $('.topbar').classList.toggle('menu-open'); });
     $('.topbar-actions').addEventListener('click', (e) => { if (e.target.closest('button')) $('.topbar').classList.remove('menu-open'); });
     document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.topbar')) $('.topbar').classList.remove('menu-open'); });
-    window.addEventListener('resize', syncScrim);
+    let wasNarrow = isNarrow();
+    window.addEventListener('resize', () => {
+      // 아이패드를 돌릴 때: 가로가 되면 패널을 펴고, 세로가 되면 서랍으로 접음
+      const n = isNarrow();
+      if (n !== wasNarrow) { $('#side').classList.toggle('collapsed', n); wasNarrow = n; requestAnimationFrame(drawAll); }
+      syncScrim();
+    });
     $('#projectName').addEventListener('change', (e) => { project.name = e.target.value.trim() || '새 작품'; commit(); });
 
     $('#btnAddDancer').addEventListener('click', () => {
@@ -2413,7 +2419,7 @@
 
   /* ---------- 시작 ---------- */
   function start() {
-    if (window.innerWidth < 820) $('#side').classList.add('collapsed');
+    if (isNarrow()) $('#side').classList.add('collapsed');
     renderSwatches();
     bind();
     syncSelF();
