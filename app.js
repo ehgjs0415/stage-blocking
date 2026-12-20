@@ -2402,6 +2402,9 @@
     off.addEventListener('click', () => { if (confirm('음악을 뺄까요?')) removeMusic(); });
     $('#fileMusic').addEventListener('change', (e) => {
       const f = e.target.files[0];
+      // 아이폰·아이패드(특히 카카오톡 안 브라우저)는 종류를 제한하면 mp3까지 막아서, 제한 없이 고르고 여기서 거름
+      const looksAudio = f && ((f.type || '').startsWith('audio/') || guessAudioType(f.name) || (f.type || '') === 'video/mp4');
+      if (f && !looksAudio) toast('음악 파일(mp3·m4a·wav 등)이 아닌 것 같습니다. 일단 읽어 봅니다');
       if (f) { pause(); loadMusic(f, f.name, true); }
       e.target.value = '';
     });
