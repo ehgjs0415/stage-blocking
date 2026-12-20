@@ -1894,15 +1894,24 @@
   async function loadMusic(blob, name, persist) {
     const btn = $('#btnMusic');
     btn.textContent = '♪ 읽는 중…';
-    let decoded;
+    let decoded = null;
     try {
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      const ac = new Ctx();
-      try { decoded = await ac.decodeAudioData(await blob.arrayBuffer()); } finally { if (ac.close) ac.close(); }
+      decoded = await decodeBlob(blob);
     } catch (e) {
-      console.warn(e);
-      toast('이 음악 파일은 읽을 수 없습니다');
-      updateMusicBtn();
+      console.warn('decodeAudioData 실패, 재생만 시도', e);
+    }
+    if (!decoded) {
+      // 파형은 못 그려도 재생은 되게: audio 요소로 길이만 읽음
+      const dur = await mediaDuration(blob);
+      if (!dur) {
+        toast('이 음악 파일은 읽을 수 없습니다');
+        updateMusicBtn();
+        return;
+      }
+      const rate = 100;
+      const peaks = new Float32Array(Math.ceil(dur * rate)).fill(0.5);
+      finishMusic(blob, name, dur, peaks, rate, persist);
+      if (persist) toast(`음악을 넣었습니다 (${fmtTime(dur)}) · 파형은 표시하지 못했습니다`);
       return;
     }
     const rate = 100;
@@ -1920,16 +1929,51 @@
       if (v > max) max = v;
     }
     if (max > 0) for (let i = 0; i < n; i++) peaks[i] /= max;
+    await finishMusic(blob, name, decoded.duration, peaks, rate, persist);
+    if (persist) toast(`음악을 넣었습니다 (${fmtTime(decoded.duration)})`);
+  }
+  async function finishMusic(blob, name, duration, peaks, rate, persist) {
     if (S.music && S.music.url) URL.revokeObjectURL(S.music.url);
     const url = URL.createObjectURL(blob);
     audio.src = url;
-    S.music = { name, blob, url, duration: decoded.duration, peaks, rate };
-    if (persist) {
-      try { await idbPut('music', { blob, name }); } catch (e) { toast('음악을 브라우저에 저장하지 못했습니다(다음에 다시 넣어야 합니다)'); }
-    }
+    S.music = { name, blob, url, duration, peaks, rate };
     updateMusicBtn();
     drawAll();
-    if (persist) toast(`음악을 넣었습니다 (${fmtTime(decoded.duration)})`);
+    if (persist) {
+      // 아이폰·아이패드는 File 을 그대로 저장하면 실패할 때가 있어 일반 Blob 으로 바꿔 저장
+      try {
+        const plain = new Blob([await blob.arrayBuffer()], { type: blob.type || guessAudioType(name) });
+        await idbPut('music', { blob: plain, name });
+      } catch (e) { toast('음악을 브라우저에 저장하지 못했습니다(다음에 다시 넣어야 합니다)'); }
+    }
+  }
+  function guessAudioType(name) {
+    const ext = (/\.([a-z0-9]+)$/i.exec(name || '') || [])[1] || '';
+    return { mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', flac: 'audio/flac' }[ext.toLowerCase()] || '';
+  }
+  /** Safari 옛 방식(콜백)까지 지원하는 디코딩 */
+  async function decodeBlob(blob) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    const ac = new Ctx();
+    const buf = await blob.arrayBuffer();
+    try {
+      return await new Promise((res, rej) => {
+        const p = ac.decodeAudioData(buf, res, rej);
+        if (p && p.then) p.then(res, rej);
+      });
+    } finally { if (ac.close) ac.close().catch(() => {}); }
+  }
+  function mediaDuration(blob) {
+    return new Promise((res) => {
+      const a = new Audio();
+      const url = URL.createObjectURL(blob);
+      const done = (v) => { URL.revokeObjectURL(url); res(v); };
+      a.preload = 'metadata';
+      a.onloadedmetadata = () => done(isFinite(a.duration) && a.duration > 0 ? a.duration : 0);
+      a.onerror = () => done(0);
+      setTimeout(() => done(0), 8000);
+      a.src = url;
+    });
   }
   function updateMusicBtn() {
     const btn = $('#btnMusic');
