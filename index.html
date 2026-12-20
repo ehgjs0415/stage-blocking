@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>무대 동선 편집기</title>
+<meta name="theme-color" content="#191d23">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="동선">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css?v=11">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <button class="icon-btn" id="btnPanel" title="패널 열기/닫기" aria-label="패널 열기/닫기">☰</button>
+    <input id="projectName" class="project-name" value="새 작품" aria-label="작품 이름" spellcheck="false">
+    <div class="topbar-actions">
+      <button class="btn" id="btnNew" title="새 작품">새 작품</button>
+      <button class="btn" id="btnImport" title="파일에서 불러오기">불러오기</button>
+      <button class="btn" id="btnExport" title="파일로 내보내기">내보내기</button>
+      <button class="btn" id="btnVideo" title="영상 파일로 저장">🎬 영상</button>
+      <button class="icon-btn" id="btnHelp" title="도움말" aria-label="도움말">?</button>
+    </div>
+    <button class="icon-btn" id="btnMore" title="메뉴" aria-label="메뉴">⋯</button>
+    <input type="file" id="fileImport" accept=".json,application/json" hidden>
+  </header>
+
+  <div class="body">
+    <div class="scrim" id="scrim" hidden></div>
+    <aside class="side" id="side">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="dancers" role="tab">댄서</button>
+        <button class="tab" data-tab="formation" role="tab">대형</button>
+        <button class="tab" data-tab="props" role="tab">소품</button>
+        <button class="tab" data-tab="comments" role="tab">코멘트</button>
+        <button class="tab" data-tab="stage" role="tab">무대</button>
+      </nav>
+
+      <section class="tab-page active" id="tab-dancers">
+        <div class="row">
+          <input id="newDancerName" placeholder="이름" maxlength="12">
+          <input id="newDancerColor" type="color" value="#38bdf8" title="색">
+          <button class="btn primary" id="btnAddDancer">추가</button>
+        </div>
+        <div class="swatches" id="swatches"></div>
+        <ul class="dancer-list" id="dancerList"></ul>
+        <p class="hint">무대에서 동그라미를 끌어서 옮깁니다. Shift+클릭이나 빈 곳을 끌어서 여러 명을 고를 수 있습니다.</p>
+      </section>
+
+      <section class="tab-page" id="tab-formation">
+        <div id="formationEmpty" class="hint">타임라인에서 대형을 고르세요.</div>
+        <div id="formationForm">
+          <label>이름<input id="fName" maxlength="24"></label>
+          <label>시작(초)<input id="fStart" type="number" step="0.1" min="0"></label>
+          <label>길이(초)<input id="fDur" type="number" step="0.1" min="0.2"></label>
+          <label>앞 대형에서 이동 시간(초)<input id="fTrans" type="number" step="0.1" min="0"></label>
+          <label>메모<textarea id="fNote" rows="3" maxlength="300" placeholder="이 대형에서 할 동작, 주의할 점"></textarea></label>
+          <div class="row wrap">
+            <button class="btn primary" id="btnAddFormation">뒤에 대형 추가</button>
+            <button class="btn" id="btnDupFormation">복제</button>
+            <button class="btn danger" id="btnDelFormation">삭제</button>
+          </div>
+        </div>
+        <h4>대형 목록</h4>
+        <ol class="formation-list" id="formationList"></ol>
+      </section>
+
+      <section class="tab-page" id="tab-props">
+        <div class="row">
+          <input id="newPropName" placeholder="소품 이름 (예: 의자)" maxlength="12">
+          <input id="newPropColor" type="color" value="#f59e0b" title="색">
+        </div>
+        <div class="row">
+          <select id="newPropShape" title="모양">
+            <option value="rect">네모</option>
+            <option value="circle">동그라미</option>
+          </select>
+          <input id="newPropW" type="number" step="0.1" min="0.2" max="10" value="1" title="가로(m)">
+          <span class="unit">×</span>
+          <input id="newPropH" type="number" step="0.1" min="0.2" max="10" value="0.6" title="세로(m)">
+          <span class="unit">m</span>
+          <button class="btn primary" id="btnAddProp">추가</button>
+        </div>
+        <ul class="prop-list" id="propList"></ul>
+        <p class="hint">소품도 대형마다 자리를 따로 가집니다. 무대에서 끌어 옮기면 지금 대형에만 바뀌고, 재생하면 대형 사이에서 함께 움직입니다.</p>
+      </section>
+
+      <section class="tab-page" id="tab-comments">
+        <button class="btn primary block" id="btnAddComment">지금 시간에 코멘트 추가</button>
+        <ul class="comment-list" id="commentList"></ul>
+        <p class="hint">코멘트는 정한 시간부터 보이는 시간 동안 무대 아래에 떠 있습니다. 타임라인 위쪽의 말풍선 표시를 누르면 그 시간으로 갑니다.</p>
+      </section>
+
+      <section class="tab-page" id="tab-stage">
+        <label>무대 너비(m)<input id="sWidth" type="number" step="0.5" min="2" max="40"></label>
+        <label>무대 깊이(m)<input id="sDepth" type="number" step="0.5" min="2" max="40"></label>
+        <label>양옆 대기 공간(m)<input id="sSide" type="number" step="0.5" min="0" max="10"></label>
+        <label>격자 간격(m)<input id="sGrid" type="number" step="0.25" min="0.25" max="5"></label>
+        <label class="check"><input id="sSnap" type="checkbox"> 끌 때 격자에 맞추기</label>
+        <label class="check"><input id="sNames" type="checkbox" checked> 이름 표시</label>
+        <label>댄서 크기<input id="sDotSize" type="range" min="0.2" max="0.8" step="0.05"></label>
+      </section>
+    </aside>
+
+    <main class="main">
+      <div class="stage-wrap" id="stageWrap">
+        <canvas id="stage"></canvas>
+        <div class="stage-badge" id="stageBadge"></div>
+        <div class="comment-overlay" id="commentOverlay" aria-live="polite"></div>
+        <div class="view-switch">
+          <div class="seg" role="group" aria-label="보기 방식">
+            <button id="btn2d" class="on" title="위에서 본 평면 (편집)">2D</button>
+            <button id="btn3d" title="입체로 보기 (단축키 3)">3D</button>
+          </div>
+          <div class="cam-tools" id="camTools" hidden>
+            <button class="btn small" id="btnCamHome" title="객석 정면에서 보기">정면</button>
+            <button class="btn small" id="btnCamTop" title="거의 위에서 내려다보기">위에서</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="transport">
+        <div class="group">
+          <button class="icon-btn" id="btnUndo" title="되돌리기 (Ctrl+Z)" aria-label="되돌리기">↶</button>
+          <button class="icon-btn" id="btnRedo" title="다시 실행 (Ctrl+Y)" aria-label="다시 실행">↷</button>
+        </div>
+        <div class="group">
+          <button class="icon-btn" id="btnPrev" title="이전 대형" aria-label="이전 대형">⏮</button>
+          <button class="icon-btn play" id="btnPlay" title="재생/일시정지 (Space)" aria-label="재생">▶</button>
+          <button class="icon-btn" id="btnNext" title="다음 대형" aria-label="다음 대형">⏭</button>
+          <span class="time" id="timeLabel">00:00.0</span>
+        </div>
+        <div class="group">
+          <button class="btn" id="btnQuickComment" title="지금 시간에 코멘트 추가">💬 코멘트</button>
+          <label class="toggle" title="앞 대형 위치와 이동 경로 보기"><input type="checkbox" id="tPaths" checked><span>동선</span></label>
+          <select id="ghost" title="고스트: 앞이나 다음 대형 자리를 흐리게 보여 줍니다 (단축키 G)">
+            <option value="off">고스트 끔</option>
+            <option value="prev">고스트: 이전</option>
+            <option value="next">고스트: 다음</option>
+            <option value="both">고스트: 앞뒤</option>
+          </select>
+          <select id="speed" title="재생 속도">
+            <option value="0.5">0.5×</option>
+            <option value="0.75">0.75×</option>
+            <option value="1" selected>1×</option>
+          </select>
+          <button class="btn music" id="btnMusic" title="음악 불러오기">♪ 음악</button>
+          <input type="file" id="fileMusic" accept="audio/*" hidden>
+        </div>
+      </div>
+
+      <div class="timeline-wrap">
+        <canvas id="timeline"></canvas>
+        <div class="tl-zoom">
+          <button class="icon-btn small" id="btnZoomOut" title="축소" aria-label="타임라인 축소">−</button>
+          <button class="icon-btn small" id="btnZoomIn" title="확대" aria-label="타임라인 확대">+</button>
+        </div>
+      </div>
+
+      <div class="tools" id="tools">
+        <button class="tool" data-tool="swap" title="고른 두 사람의 자리를 바꿉니다"><span>⇅</span>자리 바꾸기</button>
+        <button class="tool" data-tool="rotate" title="고른 사람들을 15도 돌립니다"><span>⟳</span>회전</button>
+        <button class="tool" data-tool="expand" title="간격을 넓힙니다"><span>⤢</span>넓히기</button>
+        <button class="tool" data-tool="shrink" title="간격을 좁힙니다"><span>⤡</span>좁히기</button>
+        <button class="tool" data-tool="flipH" title="좌우를 뒤집습니다"><span>⇋</span>좌우 뒤집기</button>
+        <button class="tool" data-tool="flipV" title="앞뒤를 뒤집습니다"><span>⇵</span>앞뒤 뒤집기</button>
+        <button class="tool" data-tool="snap" title="격자에 맞춰 정렬합니다"><span>⌗</span>격자 정렬</button>
+        <button class="tool" data-tool="center" title="무리를 무대 가운데로 옮깁니다"><span>◎</span>가운데로</button>
+        <button class="tool" data-tool="cw" title="자리를 시계 방향으로 한 칸씩 돌립니다"><span>↻</span>시계 방향 교환</button>
+        <button class="tool" data-tool="ccw" title="자리를 반시계 방향으로 한 칸씩 돌립니다"><span>↺</span>반시계 교환</button>
+        <button class="tool" data-tool="copy" title="이 대형의 위치를 복사합니다"><span>⧉</span>위치 복사</button>
+        <button class="tool" data-tool="paste" title="복사한 위치를 붙여 넣습니다"><span>⎘</span>위치 붙여넣기</button>
+      </div>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <dialog id="videoDialog">
+    <h3>영상으로 저장</h3>
+    <div id="videoSetup">
+      <label class="field">화면 크기
+        <select id="vSize">
+          <option value="land720">가로 1280×720 (가벼움)</option>
+          <option value="land1080">가로 1920×1080 (선명)</option>
+          <option value="portrait">세로 1080×1920 (휴대폰·릴스)</option>
+          <option value="square">정사각 1080×1080</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="vMusic" checked> <span id="vMusicLabel">음악 넣기</span></label>
+      <label class="check"><input type="checkbox" id="vPaths" checked> 동선 화살표 보이기</label>
+      <label class="check"><input type="checkbox" id="vNotes" checked> 대형 메모도 화면에 띄우기</label>
+      <label class="check"><input type="checkbox" id="vGhost"> 고스트도 보이기 (지금 고른 방식대로)</label>
+      <label class="check"><input type="checkbox" id="vView3d"> 3D로 찍기 (지금 보는 각도 그대로)</label>
+      <label class="check"><input type="checkbox" id="vMonitor" checked> 녹화하는 동안 소리 듣기</label>
+      <p class="hint" id="vInfo"></p>
+      <p class="hint">녹화하는 동안 이 탭을 화면에 띄워 두세요. 다른 탭으로 가거나 창을 내리면 영상이 끊길 수 있습니다.</p>
+      <div class="row end">
+        <button class="btn" id="btnVideoClose">닫기</button>
+        <button class="btn primary" id="btnVideoStart">녹화 시작</button>
+      </div>
+    </div>
+    <div id="videoProgress" hidden>
+      <p>녹화 중… <span id="videoTime"></span></p>
+      <div class="progress"><div id="videoBar"></div></div>
+      <div class="row end">
+        <button class="btn danger" id="btnVideoAbort">취소</button>
+        <button class="btn primary" id="btnVideoStop">여기까지 저장</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="helpDialog">
+    <h3>사용법</h3>
+    <ul>
+      <li><b>댄서</b> 탭에서 사람을 추가하고, 무대에서 끌어 자리를 잡습니다.</li>
+      <li>아래 <b>타임라인</b>의 블록 하나가 대형 하나입니다. 블록을 누르면 그 대형으로 이동하고, 블록을 끌면 시간이 옮겨지며, 오른쪽 끝을 끌면 길이가 바뀝니다.</li>
+      <li>블록 사이의 가늘어지는 구간이 <b>이동 시간</b>입니다. 재생하면 이 구간에서 다음 대형으로 움직입니다.</li>
+      <li><b>♪ 음악</b>으로 노래 파일을 넣으면 파형이 보이고, 음악과 함께 재생됩니다.</li>
+      <li><b>소품</b> 탭에서 의자·책상 같은 물체를 넣습니다. 소품도 대형마다 자리가 따로 있어서, 재생하면 대형 사이에서 함께 움직입니다.</li>
+      <li><b>💬 코멘트</b>는 지금 시간에 메모를 붙입니다. 재생하면 정한 시간 동안 무대 아래에 뜹니다. 대형 탭의 메모도 재생 중에 함께 보입니다.</li>
+      <li><b>고스트</b>를 켜면 이전·다음 대형의 자리가 흐린 동그라미로 보입니다(점선 = 이전, 채운 것 = 다음). 다음 자리를 보면서 지금 대형을 잡을 때 씁니다. 단축키 G.</li>
+      <li>무대 오른쪽 위 <b>3D</b>를 누르면 입체로 봅니다. 끌어서 돌리고, 휠로 확대하고, 두 번 누르면 정면으로 돌아옵니다. 자리 옮기기는 2D에서 합니다. 단축키 3.</li>
+      <li>아래 도구는 고른 사람들에게만 적용됩니다. 아무도 안 고르면 전원에게 적용됩니다.</li>
+      <li><b>🎬 영상</b>은 무대·음악·코멘트를 함께 녹화해 MP4(브라우저에 따라 WebM) 파일로 저장합니다. 녹화는 작품 길이만큼 걸리니, 그동안 이 탭을 띄워 두세요.</li>
+      <li>단축키: Space 재생, Ctrl+Z / Ctrl+Y 되돌리기, 방향키로 조금씩 이동, Ctrl+A 전원 선택, Esc 선택 해제.</li>
+      <li>작업은 이 브라우저에 자동 저장됩니다. 다른 기기로 옮길 때는 <b>내보내기</b> 파일을 쓰세요. 넣은 음악도 파일 안에 함께 담깁니다.</li>
+    </ul>
+    <form method="dialog"><button class="btn primary">닫기</button></form>
+  </dialog>
+</div>
+<script src="app.js?v=13"></script>
+</body>
+</html>
