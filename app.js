@@ -104,7 +104,7 @@
     useAudio: false,
     lastTs: 0,
     sel: new Set(),
-    selProp: null,
+    selP: new Set(), // 고른 소품
     selComment: null,
     selF: null,
     clipboard: null,
@@ -158,7 +158,7 @@
     project = JSON.parse(history[hIdx]);
     const ids = new Set(project.dancers.map((d) => d.id));
     for (const id of [...S.sel]) if (!ids.has(id)) S.sel.delete(id);
-    if (!project.props.some((o) => o.id === S.selProp)) S.selProp = null;
+    for (const id of [...S.selP]) if (!project.props.some((o) => o.id === id)) S.selP.delete(id);
     if (!project.comments.some((c) => c.id === S.selComment)) S.selComment = null;
     if (!project.formations.some((f) => f.id === S.selF)) S.selF = null;
     syncSelF();
@@ -876,7 +876,7 @@
       poly(ctx, topP);
       ctx.fillStyle = pr.color;
       ctx.fill();
-      if (o.live && S.selProp === pr.id) {
+      if (o.live && S.selP.has(pr.id)) {
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 2;
         ctx.setLineDash([5, 4]);
@@ -1033,7 +1033,7 @@
         ctx.fill();
       }
       ctx.globalAlpha = 1;
-      if (live && S.selProp === o.id) {
+      if (live && S.selP.has(o.id)) {
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 2;
         ctx.setLineDash([5, 4]);
@@ -1369,7 +1369,7 @@
       S.useAudio = true;
       audio.play().catch(() => { S.useAudio = false; });
     }
-    S.sel.clear();
+    clearSel();
     updatePlayBtn();
     requestAnimationFrame(tick);
   }
@@ -1497,7 +1497,7 @@
     if (S.view3d) {
       pinch.set(e.pointerId, { x: sx, y: sy });
       if (pinch.size === 2) {
-        if (drag && (drag.kind === 'move' || drag.kind === 'prop') && drag.moved) commit();
+        if (drag && drag.kind === 'move' && drag.moved) commit();
         marquee = null;
         const [a, b] = [...pinch.values()];
         drag = { kind: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, zoom0: S.cam.zoom, moved: true };
@@ -1514,40 +1514,27 @@
     const d = h3 ? h3.d : S.view3d ? null : hitDancer(sx, sy);
     const pr = h3 ? h3.o : d || S.view3d ? null : hitProp(sx, sy);
     const h = h3 ? h3.h : null; // 3D에서 집은 높이(2D면 null)
-    if (pr) {
-      S.sel.clear();
-      S.selProp = pr.id;
-      const fi = editIdx();
-      if (fi < 0) {
-        if (!S.playing) toast('이동 구간입니다. 타임라인에서 대형 블록을 눌러 고르세요');
-        drag = null;
-      } else {
-        const pp = editPropPositions(fi);
-        drag = { kind: 'prop', fi, sx, sy, h, id: pr.id, moved: false, start: { ...pp[pr.id] } };
-      }
-      renderDancerList();
-      renderPropList();
-      drawAll();
-      return;
-    }
-    if (S.selProp) { S.selProp = null; renderPropList(); }
-    if (d) {
-      let unpick = null; // Shift로 이미 고른 사람을 누름: 끌면 함께 옮기고, 그냥 떼면 선택을 풂
+    const item = d || pr;
+    if (item) {
+      const set = d ? S.sel : S.selP;
+      let unpick = null; // Shift로 이미 고른 것을 누름: 끌면 함께 옮기고, 그냥 떼면 선택을 풂
       if (multi) {
-        if (S.sel.has(d.id)) unpick = d.id; else S.sel.add(d.id);
-      } else if (!S.sel.has(d.id)) {
-        if (!(S.view3d && pick3d)) S.sel.clear(); // '여러 명'을 켜면 누를 때마다 더함
-        S.sel.add(d.id);
+        if (set.has(item.id)) unpick = () => set.delete(item.id); else set.add(item.id);
+      } else if (!set.has(item.id)) {
+        if (!(S.view3d && pick3d)) clearSel(); // '여러 명'을 켜면 누를 때마다 더함
+        set.add(item.id);
       }
       const fi = editIdx();
       if (fi < 0) {
         if (S.playing) { /* 재생 중엔 고르기만 */ } else toast('이동 구간입니다. 타임라인에서 대형 블록을 눌러 고르세요');
-        if (unpick) S.sel.delete(unpick);
+        if (unpick) unpick();
         drag = null;
       } else {
-        const pos = editPositions(fi);
-        drag = { kind: 'move', unpick, fi, sx, sy, h, moved: false, start: Object.fromEntries([...S.sel].map((id) => [id, { ...pos[id] }])) };
+        const pos = editPositions(fi), pp = editPropPositions(fi);
+        const copy = (ids, from) => Object.fromEntries([...ids].map((id) => [id, { ...from[id] }]));
+        drag = { kind: 'move', unpick, fi, sx, sy, h, moved: false, start: copy(S.sel, pos), startP: copy(S.selP, pp) };
       }
+      renderPropList();
       renderDancerList();
     } else {
       drag = { kind: 'marquee', sx, sy, add: multi, moved: false };
@@ -1582,50 +1569,49 @@
       drawStage();
       return;
     }
-    if (drag.kind === 'prop') {
-      stageCv.style.cursor = 'grabbing';
-      const dl = dragDelta(sx, sy);
-      if (!dl) return;
-      let p = { x: drag.start.x + dl.x, y: drag.start.y + dl.y };
-      if (project.stage.snap && !e.altKey) p = { x: snapV(p.x), y: snapV(p.y) };
-      fs()[drag.fi].propPos[drag.id] = { ...clampPos(p), rot: drag.start.rot || 0 };
-    } else if (drag.kind === 'move') {
+    if (drag.kind === 'move') {
       stageCv.style.cursor = 'grabbing';
       const dl = dragDelta(sx, sy);
       if (!dl) return;
       const dx = dl.x, dy = dl.y;
-      const pos = fs()[drag.fi].positions;
-      for (const [id, p0] of Object.entries(drag.start)) {
+      const moved = (p0) => {
         let p = { x: p0.x + dx, y: p0.y + dy };
         if (project.stage.snap && !e.altKey) p = { x: snapV(p.x), y: snapV(p.y) };
-        pos[id] = clampPos(p);
-      }
+        return clampPos(p);
+      };
+      const f = fs()[drag.fi];
+      for (const [id, p0] of Object.entries(drag.start)) f.positions[id] = moved(p0);
+      for (const [id, p0] of Object.entries(drag.startP)) f.propPos[id] = { ...moved(p0), rot: p0.rot || 0 };
     } else {
       marquee = { x0: drag.sx, y0: drag.sy, x1: sx, y1: sy };
     }
     drawStage();
   });
 
+  function clearSel() {
+    S.sel.clear();
+    S.selP.clear();
+  }
+
   function endStageDrag(e) {
     if (e && e.pointerId != null) pinch.delete(e.pointerId);
     if (!drag) return;
     if (drag.kind === 'pinch') { if (pinch.size === 0) { drag = null; saveView(); } return; }
-    if (drag.kind === 'orbit' && !drag.moved && (S.sel.size || S.selProp)) { // 빈 곳을 톡 치면 선택 해제
-      S.sel.clear();
-      S.selProp = null;
+    if (drag.kind === 'orbit' && !drag.moved && (S.sel.size || S.selP.size)) { // 빈 곳을 톡 치면 선택 해제
+      clearSel();
       renderDancerList();
       renderPropList();
       drawAll();
     }
     if (drag.kind === 'orbit') { drag = null; stageCv.style.cursor = 'grab'; saveView(); return; }
-    if ((drag.kind === 'move' || drag.kind === 'prop') && drag.moved) commit();
-    else if (drag.kind === 'move' && drag.unpick) { S.sel.delete(drag.unpick); renderDancerList(); }
+    if (drag.kind === 'move' && drag.moved) commit();
+    else if (drag.kind === 'move' && drag.unpick) { drag.unpick(); renderDancerList(); renderPropList(); }
     else if (drag.kind === 'marquee') {
       if (drag.moved && marquee) {
         const x0 = Math.min(marquee.x0, marquee.x1), x1 = Math.max(marquee.x0, marquee.x1);
         const y0 = Math.min(marquee.y0, marquee.y1), y1 = Math.max(marquee.y0, marquee.y1);
         const fr = frameAt(S.time);
-        if (!drag.add) S.sel.clear();
+        if (!drag.add) clearSel();
         const inBox = (p) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1;
         const P = S.view3d ? makeCam(S.cam, stageCv.clientWidth, stageCv.clientHeight) : null;
         for (const d of project.dancers) {
@@ -1633,9 +1619,14 @@
           // 3D에서는 발끝부터 머리까지 어디든 네모에 걸리면 고름
           if (P ? [0, 0.4, 0.85, 1.3, 1.7].some((z) => inBox(P(w.x, w.y, z))) : inBox(toScreen(w))) S.sel.add(d.id);
         }
-        if (P && pick3d && S.sel.size) setPick3d(false); // 골랐으면 바로 끌거나 돌릴 수 있게 끔
-      } else if (!drag.add) S.sel.clear();
+        for (const o of project.props) { // 소품은 가운데가 네모에 들어오면 고름
+          const w = fr.props[o.id];
+          if (w && inBox(P ? P(w.x, w.y, 0.25) : toScreen(w))) S.selP.add(o.id);
+        }
+        if (P && pick3d && (S.sel.size || S.selP.size)) setPick3d(false); // 골랐으면 바로 끌거나 돌릴 수 있게 끔
+      } else if (!drag.add) clearSel();
       renderDancerList();
+      renderPropList();
     }
     drag = null;
     marquee = null;
@@ -1898,7 +1889,7 @@
       for (const o of project.dancers) if (o.id !== d.id) pos[o.id] = posOf(i, o.id);
       f.positions[d.id] = freeSpot(pos);
     });
-    S.sel.clear();
+    clearSel();
     S.sel.add(d.id);
     commit();
   }
@@ -1924,8 +1915,9 @@
       });
       li.addEventListener('click', (e) => {
         if (e.shiftKey || e.ctrlKey || e.metaKey) { if (S.sel.has(d.id)) S.sel.delete(d.id); else S.sel.add(d.id); }
-        else { const only = S.sel.size === 1 && S.sel.has(d.id); S.sel.clear(); if (!only) S.sel.add(d.id); }
+        else { const only = S.sel.size === 1 && !S.selP.size && S.sel.has(d.id); clearSel(); if (!only) S.sel.add(d.id); }
         renderDancerList();
+        renderPropList();
         drawAll();
       });
       ul.appendChild(li);
@@ -1966,8 +1958,8 @@
       f.propPos[o.id] = { x: 0, y: snapV(st.depth / 2 - Math.max(0.6, o.h / 2 + 0.2)), rot: 0 };
     }
     $('#newPropName').value = '';
-    S.sel.clear();
-    S.selProp = o.id;
+    clearSel();
+    S.selP.add(o.id);
     commit();
   }
   function renderPropList() {
@@ -1980,7 +1972,7 @@
     const fi = editIdx();
     for (const o of project.props) {
       const li = document.createElement('li');
-      li.className = S.selProp === o.id ? 'sel' : '';
+      li.className = S.selP.has(o.id) ? 'sel' : '';
       const rot = fi >= 0 ? Math.round(propPosOf(fi, o.id).rot || 0) : 0;
       li.innerHTML = `
         <div class="head">
@@ -2015,13 +2007,13 @@
         if (!confirm(`소품 "${o.name}"을(를) 지울까요?`)) return;
         project.props = project.props.filter((x) => x.id !== o.id);
         for (const f of fs()) if (f.propPos) delete f.propPos[o.id];
-        if (S.selProp === o.id) S.selProp = null;
+        S.selP.delete(o.id);
         commit();
       });
       li.addEventListener('click', (e) => {
         if (e.target.closest('input, select, button')) return;
-        S.selProp = S.selProp === o.id ? null : o.id;
-        S.sel.clear();
+        if (e.shiftKey || e.ctrlKey || e.metaKey) { if (S.selP.has(o.id)) S.selP.delete(o.id); else S.selP.add(o.id); }
+        else { const only = S.selP.size === 1 && !S.sel.size && S.selP.has(o.id); clearSel(); if (!only) S.selP.add(o.id); }
         renderPropList();
         renderDancerList();
         drawAll();
@@ -2640,7 +2632,7 @@
   }
   function afterNewProject() {
     pause();
-    S.sel.clear();
+    clearSel();
     S.selF = null;
     S.time = 0;
     S.tl.scroll = 0;
@@ -2746,7 +2738,7 @@
     $('#btn3d').addEventListener('click', () => setView3d(true));
     $('#btnPick3d').addEventListener('click', () => {
       setPick3d(!pick3d);
-      if (pick3d) toast('빈 곳에서 끌어 네모를 그리면 그 안의 댄서를 고릅니다');
+      if (pick3d) toast('빈 곳에서 끌어 네모를 그리면 그 안의 댄서와 소품을 고릅니다');
     });
     $('#btnCamHome').addEventListener('click', () => { S.cam = { ...CAM_HOME }; saveView(); drawStage(); });
     $('#btnCamTop').addEventListener('click', () => { S.cam = { yaw: 0, pitch: 1.45, zoom: 1 }; saveView(); drawStage(); });
@@ -2819,8 +2811,8 @@
       else if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); for (const d of project.dancers) S.sel.add(d.id); renderDancerList(); drawAll(); }
       else if (!mod && !typing && e.key.toLowerCase() === 'g') { const order = ['off', 'prev', 'next', 'both']; setGhost(order[(order.indexOf(S.ghost) + 1) % 4], true); }
       else if (!mod && !typing && e.key === '3') setView3d(!S.view3d);
-      else if (e.key === 'Escape') { S.sel.clear(); S.selProp = null; renderDancerList(); renderPropList(); drawAll(); if (typing) e.target.blur(); }
-      else if (e.key.startsWith('Arrow') && S.sel.size) {
+      else if (e.key === 'Escape') { clearSel(); renderDancerList(); renderPropList(); drawAll(); if (typing) e.target.blur(); }
+      else if (e.key.startsWith('Arrow') && (S.sel.size || S.selP.size)) {
         const fi = editIdx();
         if (fi < 0) return;
         e.preventDefault();
@@ -2829,6 +2821,8 @@
         const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
         const pos = editPositions(fi);
         for (const id of S.sel) pos[id] = clampPos({ x: pos[id].x + dx, y: pos[id].y + dy });
+        const pp = editPropPositions(fi);
+        for (const id of S.selP) pp[id] = { ...clampPos({ x: pp[id].x + dx, y: pp[id].y + dy }), rot: pp[id].rot || 0 };
         commit();
       }
     });

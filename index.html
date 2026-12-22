@@ -49,7 +49,7 @@
         </div>
         <div class="swatches" id="swatches"></div>
         <ul class="dancer-list" id="dancerList"></ul>
-        <p class="hint">무대에서 동그라미를 끌어서 옮깁니다. Shift+클릭이나 빈 곳을 끌어서 여러 명을 고를 수 있습니다.</p>
+        <p class="hint">무대에서 동그라미를 끌어서 옮깁니다. Shift+클릭이나 빈 곳을 끌어서 여러 명을 고를 수 있습니다. 네모 안에 든 소품도 함께 골라집니다.</p>
       </section>
 
       <section class="tab-page" id="tab-formation">
@@ -132,7 +132,7 @@
             <button id="btn3d" title="입체로 보기 (단축키 3)">3D</button>
           </div>
           <div class="cam-tools" id="camTools" hidden>
-            <button class="btn small" id="btnPick3d" aria-pressed="false" title="네모를 그려 여러 명 고르기 (Shift를 누르고 끌어도 됩니다)">여러 명</button>
+            <button class="btn small" id="btnPick3d" aria-pressed="false" title="네모를 그려 댄서와 소품 고르기 (Shift를 누르고 끌어도 됩니다)">여러 명</button>
             <button class="btn small" id="btnCamHome" title="객석 정면에서 보기">정면</button>
             <button class="btn small" id="btnCamTop" title="거의 위에서 내려다보기">위에서</button>
           </div>
@@ -240,7 +240,7 @@
       <li><b>소품</b> 탭에서 의자·책상 같은 물체를 넣습니다. 소품도 대형마다 자리가 따로 있어서, 재생하면 대형 사이에서 함께 움직입니다.</li>
       <li><b>💬 코멘트</b>는 지금 시간에 메모를 붙입니다. 재생하면 정한 시간 동안 무대 아래에 뜹니다. 대형 탭의 메모도 재생 중에 함께 보입니다.</li>
       <li><b>고스트</b>를 켜면 이전·다음 대형의 자리가 흐린 동그라미로 보입니다(점선 = 이전, 채운 것 = 다음). 다음 자리를 보면서 지금 대형을 잡을 때 씁니다. 단축키 G.</li>
-      <li>무대 오른쪽 위 <b>3D</b>를 누르면 입체로 봅니다. 댄서나 소품을 끌면 옮겨지고, 빈 곳을 끌면 화면이 돌아갑니다. 휠이나 두 손가락으로 확대하고, 빈 곳을 두 번 누르면 정면으로 돌아옵니다. <b>여러 명</b>을 누르거나 Shift를 누른 채 빈 곳을 끌면 네모로 여러 명을 고릅니다. 단축키 3.</li>
+      <li>무대 오른쪽 위 <b>3D</b>를 누르면 입체로 봅니다. 댄서나 소품을 끌면 옮겨지고, 빈 곳을 끌면 화면이 돌아갑니다. 휠이나 두 손가락으로 확대하고, 빈 곳을 두 번 누르면 정면으로 돌아옵니다. <b>여러 명</b>을 누르거나 Shift를 누른 채 빈 곳을 끌면 네모로 댄서와 소품을 함께 고릅니다. 단축키 3.</li>
       <li><b>무대</b> 탭에서 사각형과 <b>T자형</b> 무대를 고릅니다. T자형은 객석 쪽으로 나온 부분의 폭과 길이를 바꿀 수 있습니다.</li>
       <li>아래 도구는 고른 사람들에게만 적용됩니다. 아무도 안 고르면 전원에게 적용됩니다.</li>
       <li><b>🎬 영상</b>은 무대·음악·코멘트를 함께 녹화해 MP4(브라우저에 따라 WebM) 파일로 저장합니다. 녹화는 작품 길이만큼 걸리니, 그동안 이 탭을 띄워 두세요.</li>
@@ -250,6 +250,6 @@
     <form method="dialog"><button class="btn primary">닫기</button></form>
   </dialog>
 </div>
-<script src="app.js?v=23"></script>
+<script src="app.js?v=24"></script>
 </body>
 </html>
