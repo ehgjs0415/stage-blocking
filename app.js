@@ -1532,8 +1532,9 @@
     }
     if (S.selProp) { S.selProp = null; renderPropList(); }
     if (d) {
+      let unpick = null; // Shift로 이미 고른 사람을 누름: 끌면 함께 옮기고, 그냥 떼면 선택을 풂
       if (multi) {
-        if (S.sel.has(d.id)) S.sel.delete(d.id); else S.sel.add(d.id);
+        if (S.sel.has(d.id)) unpick = d.id; else S.sel.add(d.id);
       } else if (!S.sel.has(d.id)) {
         if (!(S.view3d && pick3d)) S.sel.clear(); // '여러 명'을 켜면 누를 때마다 더함
         S.sel.add(d.id);
@@ -1541,10 +1542,11 @@
       const fi = editIdx();
       if (fi < 0) {
         if (S.playing) { /* 재생 중엔 고르기만 */ } else toast('이동 구간입니다. 타임라인에서 대형 블록을 눌러 고르세요');
+        if (unpick) S.sel.delete(unpick);
         drag = null;
       } else {
         const pos = editPositions(fi);
-        drag = { kind: 'move', fi, sx, sy, h, moved: false, start: Object.fromEntries([...S.sel].map((id) => [id, { ...pos[id] }])) };
+        drag = { kind: 'move', unpick, fi, sx, sy, h, moved: false, start: Object.fromEntries([...S.sel].map((id) => [id, { ...pos[id] }])) };
       }
       renderDancerList();
     } else {
@@ -1617,6 +1619,7 @@
     }
     if (drag.kind === 'orbit') { drag = null; stageCv.style.cursor = 'grab'; saveView(); return; }
     if ((drag.kind === 'move' || drag.kind === 'prop') && drag.moved) commit();
+    else if (drag.kind === 'move' && drag.unpick) { S.sel.delete(drag.unpick); renderDancerList(); }
     else if (drag.kind === 'marquee') {
       if (drag.moved && marquee) {
         const x0 = Math.min(marquee.x0, marquee.x1), x1 = Math.max(marquee.x0, marquee.x1);
