@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 </head>
 <body>
 <div id="app">
@@ -194,6 +194,7 @@
     </main>
   </div>
 
+  <div class="update-bar" id="updateBar" role="status" hidden>새 버전이 있습니다 <button class="btn small" id="btnUpdate">새로고침</button></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <dialog id="videoDialog">
@@ -231,7 +232,7 @@
   </dialog>
 
   <dialog id="helpDialog">
-    <h3>사용법</h3>
+    <h3>사용법 <small class="hint" id="verText"></small></h3>
     <ul>
       <li><b>댄서</b> 탭에서 사람을 추가하고, 무대에서 끌어 자리를 잡습니다.</li>
       <li>아래 <b>타임라인</b>의 블록 하나가 대형 하나입니다. 블록을 누르면 그 대형으로 이동하고, 블록을 끌면 시간이 옮겨지며, 오른쪽 끝을 끌면 길이가 바뀝니다.</li>
@@ -250,6 +251,6 @@
     <form method="dialog"><button class="btn primary">닫기</button></form>
   </dialog>
 </div>
-<script src="app.js?v=25"></script>
+<script src="app.js?v=26"></script>
 </body>
 </html>

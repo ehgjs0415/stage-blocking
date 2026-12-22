@@ -2856,6 +2856,20 @@
     ro.observe(tlCv);
   }
 
+  /* ---------- 새 버전 알림 ---------- */
+  const verOf = (text) => Number((/app\.js\?v=(\d+)/.exec(text) || [])[1]) || 0;
+  const MY_VER = verOf(document.currentScript ? document.currentScript.src : '');
+  let lastCheck = 0;
+  /** 인터넷에 올라간 버전이 지금 열린 것보다 새것이면 알려 줌 */
+  async function checkVersion() {
+    if (!MY_VER || Date.now() - lastCheck < 60000) return;
+    lastCheck = Date.now();
+    try {
+      const res = await fetch('index.html?check=' + lastCheck, { cache: 'no-store' });
+      if (res.ok && verOf(await res.text()) > MY_VER) $('#updateBar').hidden = false;
+    } catch (e) { /* 인터넷이 없으면 넘어감 */ }
+  }
+
   /* ---------- 시작 ---------- */
   function start() {
     if (isNarrow()) $('#side').classList.add('collapsed');
@@ -2864,6 +2878,13 @@
     syncSelF();
     resetHistory();
     refreshUI();
+    $('#verText').textContent = MY_VER ? `버전 ${MY_VER}` : '';
+    $('#btnUpdate').addEventListener('click', () => {
+      try { localStorage.setItem(STORE_KEY, snapshot()); } catch (e) { toast('저장하지 못했습니다. 내보내기로 저장한 뒤 새로고침하세요'); return; }
+      location.reload();
+    });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
+    checkVersion();
     idbGet('music').then((m) => { if (m && m.blob) loadMusic(m.blob, m.name || '음악', false); }).catch(() => {});
   }
   start();

@@ -168,6 +168,12 @@ input[type=color] { width: 36px; height: 34px; padding: 2px; border: 1px solid v
   background: #26303a; border: 1px solid var(--line); padding: 8px 14px; border-radius: 999px;
   font-size: 14px; opacity: 0; transition: .2s; pointer-events: none; z-index: 10;
 }
+.update-bar {
+  position: fixed; left: 50%; top: 62px; transform: translateX(-50%); z-index: 11; white-space: nowrap;
+  display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; font-size: 14px;
+  background: #26303a; border: 1px solid #2dd4bf; border-radius: 999px;
+}
+.update-bar[hidden] { display: none; }
 .toast.show { opacity: 1; transform: translateX(-50%); }
 
 dialog {
@@ -275,5 +281,6 @@ button, select, input, label, canvas { touch-action: manipulation; -webkit-tap-h
   .timeline-wrap { height: 104px; }
   .tool { min-width: 64px; }
   dialog { max-width: 94vw; }
+  .update-bar { top: auto; bottom: 300px; }
   .toast { bottom: 240px; max-width: 90vw; white-space: normal; text-align: center; border-radius: 14px; }
 }
