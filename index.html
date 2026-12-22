@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=18">
 </head>
 <body>
 <div id="app">
@@ -57,9 +57,10 @@
         <div id="formationEmpty" class="hint">타임라인에서 대형을 고르세요.</div>
         <div id="formationForm">
           <label>이름<input id="fName" maxlength="24"></label>
-          <label>시작(초)<input id="fStart" type="number" step="0.1" min="0"></label>
-          <label>길이(초)<input id="fDur" type="number" step="0.1" min="0.2"></label>
-          <label>앞 대형에서 이동 시간(초)<input id="fTrans" type="number" step="0.1" min="0"></label>
+          <label>시작(초)<input id="fStart" type="number" step="any" min="0"></label>
+          <label>길이(초)<input id="fDur" type="number" step="any" min="0.2"></label>
+          <label>앞 대형에서 이동 시간(초)<input id="fTrans" type="number" step="any" min="0"></label>
+          <p class="hint info" id="fInfo"></p>
           <label>메모<textarea id="fNote" rows="3" maxlength="300" placeholder="이 대형에서 할 동작, 주의할 점"></textarea></label>
           <div class="row wrap">
             <button class="btn primary" id="btnAddFormation">뒤에 대형 추가</button>
@@ -176,6 +177,7 @@
           <span class="time" id="timeLabel">00:00.0</span>
         </div>
         <div class="group">
+          <button class="btn" id="btnBeat" title="노래 빠르기를 맞추고 8카운트를 표시합니다 (숫자는 몇 번째 8카운트 - 카운트)">♩ 박자</button>
           <button class="btn" id="btnQuickComment" title="지금 시간에 코멘트 추가">💬 코멘트</button>
           <label class="toggle" title="앞 대형 위치와 이동 경로 보기"><input type="checkbox" id="tPaths" checked><span>동선</span></label>
           <select id="ghost" title="고스트: 앞이나 다음 대형 자리를 흐리게 보여 줍니다 (단축키 G)">
@@ -203,6 +205,7 @@
       </div>
 
       <div class="tools" id="tools">
+        <button class="tool" data-tool="exit" title="고른 댄서를 무대 밖으로 보내거나 무대로 부릅니다"><span>⇥</span>등장·퇴장</button>
         <button class="tool" data-tool="swap" title="고른 둘의 자리를 바꿉니다"><span>⇅</span>자리 바꾸기</button>
         <button class="tool" data-tool="rotate" title="고른 댄서와 소품을 15도 돌립니다"><span>⟳</span>회전</button>
         <button class="tool" data-tool="expand" title="간격을 넓힙니다"><span>⤢</span>넓히기</button>
@@ -221,6 +224,40 @@
 
   <div class="update-bar" id="updateBar" role="status" hidden>새 버전이 있습니다 <button class="btn small" id="btnUpdate">새로고침</button></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <dialog id="exitDialog">
+    <h3>등장·퇴장</h3>
+    <p id="exitWho"></p>
+    <div class="exit-grid">
+      <button class="btn" data-exit="back">⬇ 뒤쪽으로 퇴장</button>
+      <button class="btn" data-exit="left">⬅ 왼쪽으로 퇴장</button>
+      <button class="btn" data-exit="right">오른쪽으로 퇴장 ➡</button>
+      <button class="btn primary" data-exit="">무대로 등장</button>
+    </div>
+    <label class="check" id="exitRestRow"><input type="checkbox" id="exitRest"> 뒤에 오는 대형에도 모두 적용</label>
+    <p class="hint">왼쪽과 오른쪽은 2D 화면에서 보이는 방향입니다. 재생하면 앞 대형에서 이 대형으로 오는 동안 걸어 나가거나 들어옵니다. 처음부터 없다가 나오게 하려면 앞 대형들에서 퇴장시켜 두세요.</p>
+    <div class="row end"><button class="btn" id="btnExitClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="beatDialog">
+    <h3>박자 맞추기</h3>
+    <div class="beat-top">
+      <div class="beat-now" id="beatNow">–</div>
+      <div>
+        <button class="btn" id="btnBeatPlay">▶ 재생</button>
+        <button class="btn primary tap" id="btnTap">박자에 맞춰 누르기</button>
+      </div>
+    </div>
+    <p class="hint" id="tapInfo"></p>
+    <p class="hint">노래를 재생하고 <b>1</b>부터 박자마다 누르세요. 빠르기와 첫 박이 저절로 맞춰집니다. 빠르기를 알면 아래에 바로 적어도 됩니다.</p>
+    <div class="beat-row"><span>빠르기(BPM)</span><button class="btn small" id="btnBeatMinus" aria-label="빠르기 줄이기">−</button><input id="bBpm" type="number" step="any" min="40" max="240" inputmode="decimal" placeholder="예: 120"><button class="btn small" id="btnBeatPlus" aria-label="빠르기 올리기">+</button></div>
+    <div class="beat-row"><span>첫 1박(초)</span><button class="btn small" id="btnOffMinus" aria-label="첫 박 당기기">−</button><input id="bOffset" type="number" step="any" min="0" inputmode="decimal"><button class="btn small" id="btnOffPlus" aria-label="첫 박 미루기">+</button></div>
+    <button class="btn block" id="btnBeatHere">지금 재생 위치를 첫 1박으로</button>
+    <label class="check"><input type="checkbox" id="bShow"> 타임라인에 8카운트 보이기</label>
+    <label class="check"><input type="checkbox" id="bSnap"> 대형 블록을 끌 때 박자에 붙이기</label>
+    <button class="btn block" id="btnBeatAll">모든 대형을 가장 가까운 박자에 맞추기</button>
+    <div class="row end"><button class="btn primary" id="btnBeatClose">완료</button></div>
+  </dialog>
 
   <dialog id="videoDialog">
     <h3>영상으로 저장</h3>
@@ -263,6 +300,8 @@
       <li>아래 <b>타임라인</b>의 블록 하나가 대형 하나입니다. 블록을 누르면 그 대형으로 이동하고, 블록을 끌면 시간이 옮겨지며, 오른쪽 끝을 끌면 길이가 바뀝니다.</li>
       <li>블록 사이의 가늘어지는 구간이 <b>이동 시간</b>입니다. 재생하면 이 구간에서 다음 대형으로 움직입니다.</li>
       <li><b>♪ 음악</b>으로 노래 파일을 넣으면 파형이 보이고, 음악과 함께 재생됩니다.</li>
+      <li><b>♩ 박자</b>에서 노래 빠르기를 맞추면 타임라인에 8카운트가 보이고, 대형 블록이 박자에 붙습니다. Alt를 누른 채 끌면 붙지 않습니다.</li>
+      <li>댄서를 고르고 <b>등장·퇴장</b>을 누르면 그 대형에서 무대 밖으로 보내거나 다시 부릅니다. 무대 밖 댄서는 고칠 때만 흐리게 보이고, 끌어 오면 다시 들어옵니다.</li>
       <li><b>소품</b> 탭에서 의자·책상 같은 물체를 넣습니다. 소품도 대형마다 자리가 따로 있어서, 재생하면 대형 사이에서 함께 움직입니다.</li>
       <li><b>조명</b> 탭에서 조명을 켜면 대형마다 전체 조명의 색과 밝기, 핀 조명을 정합니다. 핀 조명은 자리를 고정하거나 댄서를 따라가게 할 수 있고, 3D에서는 빛줄기도 보입니다. 야외 무대에는 핀 조명이 없어 전체 조명만 나옵니다.</li>
       <li><b>💬 코멘트</b>는 지금 시간에 메모를 붙입니다. 재생하면 정한 시간 동안 무대 아래에 뜹니다. 대형 탭의 메모도 재생 중에 함께 보입니다.</li>
@@ -277,6 +316,6 @@
     <form method="dialog"><button class="btn primary">닫기</button></form>
   </dialog>
 </div>
-<script src="app.js?v=33"></script>
+<script src="app.js?v=34"></script>
 </body>
 </html>

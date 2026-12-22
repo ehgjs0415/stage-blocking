@@ -8,6 +8,8 @@
   const uid = () => Math.random().toString(36).slice(2, 10);
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const round1 = (v) => Math.round(v * 10) / 10;
+  const round2 = (v) => Math.round(v * 100) / 100;
+  const round3 = (v) => Math.round(v * 1000) / 1000; // 박자에 맞춘 시간은 0.1초보다 잘게 둠
   const ease = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
   const fEnd = (f) => f.start + f.dur;
   const fmtTime = (t) => {
@@ -102,7 +104,9 @@
     const lights = Array.isArray(p.lights)
       ? p.lights.filter((l) => l && l.id).map((l) => ({ id: String(l.id), name: String(l.name || '핀 조명'), from: LIGHT_FROM[l.from] ? l.from : 'top' }))
       : [];
-    return { name: String(p.name || '새 작품'), stage, dancers, props, lights, comments, formations };
+    const b = p.beat, bpm = Number(b && b.bpm);
+    const beat = bpm ? { bpm: clamp(bpm, 40, 240), offset: Math.max(0, Number(b.offset) || 0), show: b.show !== false, snap: b.snap !== false } : null;
+    return { name: String(p.name || '새 작품'), stage, dancers, props, lights, comments, formations, beat };
   }
 
   function loadProject() {
@@ -199,7 +203,7 @@
     const list = fs();
     for (let i = 1; i < list.length; i++) {
       const pe = fEnd(list[i - 1]);
-      if (list[i].start < pe) list[i].start = round1(pe);
+      if (list[i].start < pe) list[i].start = round3(pe);
     }
   }
   const idxAt = (t) => fs().findIndex((f) => t >= f.start - 1e-6 && t <= fEnd(f) + 1e-6);
@@ -209,6 +213,42 @@
     const last = list.length ? fEnd(list[list.length - 1]) : 0;
     return Math.max(last + 1, S.music ? S.music.duration : 0, 10);
   };
+
+  /* ---------- 박자 ---------- */
+  const beatLen = () => 60 / project.beat.bpm;
+  const beatShown = () => !!(project.beat && project.beat.show);
+  /** 가장 가까운 박자의 시간 */
+  const nearBeat = (t) => {
+    const len = beatLen(), o = project.beat.offset;
+    let n = Math.round((t - o) / len);
+    while (o + n * len < -1e-6) n++;
+    return round3(Math.max(0, o + n * len));
+  };
+  /** 시간 t 의 박자: n 은 첫 박에서 몇 박째(0부터), eight 는 몇 번째 8카운트, count 는 1~8 */
+  function beatAt(t) {
+    const n = Math.floor((t - project.beat.offset) / beatLen() + 0.01);
+    return { n, eight: Math.floor(n / 8) + 1, count: (((n % 8) + 8) % 8) + 1 };
+  }
+  const beatText = (t) => { const b = beatAt(t); return b.n < 0 ? '시작 전' : `${b.eight}번째 8의 ${b.count}`; };
+
+  /* ---------- 등장과 퇴장 ---------- */
+  // 무대 밖에 있는 댄서는 자리에 off('left' | 'right' | 'back', 객석에서 본 방향)가 붙음
+  const OFF_GAP = 1;
+  const OFF_NAMES = { left: '왼쪽', right: '오른쪽', back: '뒤쪽' };
+  function offSpot(side, p) {
+    const { hw, hd, side: sd, cut } = deck();
+    if (side === 'back') return { x: clamp(p.x, cut - hw, hw - cut), y: hd + OFF_GAP, off: side };
+    const x = hw + sd + OFF_GAP;
+    return { x: side === 'left' ? -x : x, y: clamp(p.y, -hd, hd - cut), off: side };
+  }
+  /** 무대 위면 1, 가장자리를 벗어나면 점점 0 */
+  function vis(p) {
+    const q = nearestOnDeck(p);
+    return clamp(1 - Math.hypot(q.x - p.x, q.y - p.y) / 0.8, 0, 1);
+  }
+  /** 그릴 때의 진하기. 멈춰서 고칠 때는 무대 밖 댄서도 흐리게 보여 줌 */
+  const showAlpha = (p, live) => (live && !S.playing ? Math.max(vis(p), 0.35) : vis(p));
+  const hasOff = (test) => fs().some((f) => Object.values(f.positions).some((p) => p && p.off && test(p.off)));
 
   /** 대형 fi 에서 댄서의 위치(없으면 앞뒤 대형에서 빌려 옴) */
   function posOf(fi, id) {
@@ -246,11 +286,12 @@
     const mixC = (a, b) => { const p = rgbOf(a), q = rgbOf(b); return p.map((v, n) => mix(v, q[n])); };
     const w0 = washOf(i), w1 = washOf(j);
     const at = (l) => (l.follow && fr.pos[l.follow]) || l;
+    const lv = (l) => l.level * (l.follow && fr.pos[l.follow] ? vis(fr.pos[l.follow]) : 1); // 나간 댄서를 따라가던 빛은 꺼짐
     return {
       wash: { rgb: mixC(w0.color, w1.color), level: mix(w0.level, w1.level) },
       spots: (outdoor() ? [] : project.lights).map((o) => {
         const a = lightOf(i, o.id), b = lightOf(j, o.id), p = at(a), q = at(b);
-        return { id: o.id, name: o.name, from: o.from, x: mix(p.x, q.x), y: mix(p.y, q.y), r: mix(a.r, b.r), level: mix(a.level, b.level), rgb: mixC(a.color, b.color), follow: !!(a.follow && fr.pos[a.follow]) };
+        return { id: o.id, name: o.name, from: o.from, x: mix(p.x, q.x), y: mix(p.y, q.y), r: mix(a.r, b.r), level: mix(lv(a), lv(b)), rgb: mixC(a.color, b.color), follow: !!(a.follow && fr.pos[a.follow]) };
       }),
     };
   }
@@ -284,7 +325,7 @@
         for (const d of project.dancers) {
           const p = posOf(i - 1, d.id);
           const q = posOf(i, d.id);
-          out.pos[d.id] = along(p, q, k);
+          out.pos[d.id] = p.off && q.off ? (k < 0.5 ? p : q) : along(p, q, k); // 계속 밖이면 무대를 가로지르지 않음
         }
         for (const o of project.props) {
           const p = propPosOf(i - 1, o.id);
@@ -439,7 +480,9 @@
     for (const f of fs()) {
       for (const map of [f.positions, f.propPos]) {
         for (const id of Object.keys(map || {})) {
-          const p = map[id], q = nearestOnDeck(p);
+          const p = map[id];
+          if (p.off) { map[id] = offSpot(p.off, p); continue; }
+          const q = nearestOnDeck(p);
           if (Math.hypot(q.x - p.x, q.y - p.y) > 0.01) { map[id] = { ...p, x: q.x, y: q.y }; n++; }
         }
       }
@@ -452,8 +495,10 @@
     const st = project.stage;
     const totW = st.width + 2 * st.side;
     const padX = 18, padTop = 36, padBot = 36;
-    const sc = Math.max(4, Math.min((w - 2 * padX) / totW, (h - padTop - padBot) / (st.depth + ext)));
-    G = { scale: sc, cx: w / 2, cy: padTop + (h - padTop - padBot) / 2 + (ext / 2) * sc };
+    // 퇴장한 댄서가 있으면 무대 밖 자리도 보이게 여백을 둠
+    const mx = hasOff((o) => o !== 'back') ? OFF_GAP + 0.5 : 0, my = hasOff((o) => o === 'back') ? OFF_GAP + 0.5 : 0;
+    const sc = Math.max(4, Math.min((w - 2 * padX) / (totW + 2 * mx), (h - padTop - padBot) / (st.depth + ext + my)));
+    G = { scale: sc, cx: w / 2, cy: padTop + (h - padTop - padBot) / 2 + ((ext - my) / 2) * sc };
   }
   const toScreen = (p) => ({ x: G.cx + p.x * G.scale, y: G.cy + p.y * G.scale });
   const toWorld = (sx, sy) => ({ x: (sx - G.cx) / G.scale, y: (sy - G.cy) / G.scale });
@@ -1076,6 +1121,7 @@
         for (const d of [...project.props, ...project.dancers]) {
           const isProp = project.props.includes(d), at = isProp ? propPosOf : posOf;
           const p = at(fromI, d.id), q = at(toI, d.id);
+          if (p.off && q.off) continue;
           if (Math.hypot(q.x - p.x, q.y - p.y) < (isProp ? 0.1 : bodyR * 1.2)) continue;
           const a = P(p.x, p.y, 0.01), b = P(q.x, q.y, 0.01);
           ctx.globalAlpha = 0.55;
@@ -1100,6 +1146,7 @@
     for (const g of gh) {
       for (const d of project.dancers) {
         const gp = posOf(g.i, d.id), cur = fr.pos[d.id] || { x: 0, y: 0 };
+        if (gp.off) continue;
         if (Math.hypot(gp.x - cur.x, gp.y - cur.y) < bodyR * 1.2) continue;
         items.push({ z: P(gp.x, gp.y, 0.8).z, draw: () => drawFigure(d, gp, g.kind === 'next' ? 0.28 : 0.16, g.kind) });
       }
@@ -1110,7 +1157,8 @@
     }
     for (const d of project.dancers) {
       const p = fr.pos[d.id] || { x: 0, y: 0 };
-      items.push({ z: P(p.x, p.y, 0.8).z, draw: () => drawFigure(d, p, 1, null) });
+      const al = showAlpha(p, o.live);
+      if (al > 0.01) items.push({ z: P(p.x, p.y, 0.8).z, draw: () => drawFigure(d, p, al, null) });
     }
     for (const m of wedges()) items.push({ z: P(m.x, m.y, 0.2).z, draw: () => drawWedge(m) });
     items.sort((a, b) => b.z - a.z).forEach((it) => it.draw());
@@ -1188,7 +1236,7 @@
       }
       if (project.stage.names && !ghostKind) {
         const lp = P(p.x, p.y, 1.55);
-        ctx.globalAlpha = ghostKind ? Math.min(1, alpha * 2.2) : 1;
+        ctx.globalAlpha = ghostKind ? Math.min(1, alpha * 2.2) : Math.min(1, alpha * 1.8);
         ctx.font = ghostKind ? '11px system-ui, sans-serif' : '600 12px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
@@ -1441,6 +1489,7 @@
           const isProp = project.props.includes(d), at = isProp ? propPosOf : posOf;
           const p0 = at(fromI, d.id), q0 = at(toI, d.id);
           if (isProp && Math.hypot(q0.x - p0.x, q0.y - p0.y) < 0.1) continue; // 안 움직인 소품
+          if (p0.off && q0.off) continue;
           const via = viaPoint(p0, q0);
           const p = toScreen(p0);
           const q = toScreen(q0);
@@ -1487,6 +1536,7 @@
     for (const g of gh) {
       for (const d of project.dancers) {
         const gp = posOf(g.i, d.id);
+        if (gp.off) continue;
         const cur = fr.pos[d.id] || { x: 0, y: 0 };
         if (Math.hypot(gp.x - cur.x, gp.y - cur.y) * G.scale < r * 0.6) continue;
         const p = toScreen(gp);
@@ -1518,13 +1568,24 @@
     // 댄서
     for (const d of project.dancers) {
       const at = fr.pos[d.id] || { x: 0, y: 0 }, p = toScreen(at), col = tone(d.color, at);
+      const al = showAlpha(at, live);
+      if (al <= 0.01) continue;
       ctx.save();
+      ctx.globalAlpha = al;
       ctx.shadowColor = col;
       ctx.shadowBlur = 12;
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
       ctx.fillStyle = col;
       ctx.fill();
+      if (at.off) { // 무대 밖(고칠 때만 보임)
+        ctx.shadowBlur = 0;
+        ctx.globalAlpha = 0.9;
+        ctx.strokeStyle = d.color;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.stroke();
+      }
       ctx.restore();
       if (live && S.sel.has(d.id)) {
         ctx.beginPath();
@@ -1538,10 +1599,12 @@
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
         ctx.lineWidth = 3;
+        ctx.globalAlpha = Math.min(1, al * 1.8);
         ctx.strokeStyle = 'rgba(17, 20, 24, .85)';
         ctx.strokeText(d.name, p.x, p.y + r + 4);
         ctx.fillStyle = '#e7ebf0';
         ctx.fillText(d.name, p.x, p.y + r + 4);
+        ctx.globalAlpha = 1;
       }
     }
 
@@ -1588,9 +1651,44 @@
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   /* ---------- 타임라인 그리기 ---------- */
-  const TL = { left: 12, top: 34, rulerH: 26, cy: 27 };
+  const TL = { left: 12, top: 34, cy: 27, beatH: 15, get rulerH() { return beatShown() ? 26 + this.beatH : 26; } };
   const tx = (t) => TL.left + (t - S.tl.scroll) * S.tl.pps;
   const tt = (x) => (x - TL.left) / S.tl.pps + S.tl.scroll;
+
+  /** 박자 줄: 8카운트마다 굵은 선과 번호, 넓으면 카운트 숫자까지 */
+  function drawBeats(ctx, w, bot) {
+    const len = beatLen(), o = project.beat.offset, px = len * S.tl.pps;
+    ctx.fillStyle = '#131a22';
+    ctx.fillRect(0, bot, w, TL.beatH);
+    let every = 8; // 번호가 겹치지 않을 만큼 건너뜀
+    while (px * every < 26) every *= 2;
+    const step = px >= 7 ? 1 : every;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const from = Math.max(0, Math.ceil((tt(-20) - o) / len / step)) * step;
+    const end = Math.min(tt(w + 20), tlEnd());
+    for (let n = from; o + n * len <= end + 1e-6; n += step) {
+      const x = Math.round(tx(o + n * len)) + 0.5, first = n % 8 === 0;
+      ctx.fillStyle = first ? 'rgba(125, 211, 252, .6)' : 'rgba(125, 211, 252, .16)';
+      ctx.fillRect(x - 0.5, TL.top, 1, bot - TL.top);
+      if (first && n % every === 0) {
+        const s = String(n / 8 + 1);
+        ctx.font = '700 11px system-ui, sans-serif';
+        const bw = ctx.measureText(s).width + 8;
+        roundRect(ctx, x - bw / 2, bot + 1, bw, TL.beatH - 2, 4);
+        ctx.fillStyle = '#7dd3fc';
+        ctx.fill();
+        ctx.fillStyle = '#082233';
+        ctx.fillText(s, x, bot + TL.beatH / 2 + 0.5);
+      } else if (!first && px >= 13) {
+        ctx.font = '10px system-ui, sans-serif';
+        ctx.fillStyle = '#6f8597';
+        ctx.fillText(String((n % 8) + 1), x, bot + TL.beatH / 2 + 0.5);
+      }
+    }
+    ctx.restore();
+  }
 
   function drawTimeline() {
     const { w, h } = fitCanvas(tlCv, tctx);
@@ -1694,6 +1792,8 @@
     // 눈금
     ctx.fillStyle = '#0d1014';
     ctx.fillRect(0, bot, w, TL.rulerH);
+    if (beatShown()) drawBeats(ctx, w, bot);
+    const rul = h - 26;
     const steps = [0.5, 1, 2, 5, 10, 15, 30, 60];
     const step = steps.find((s) => s * S.tl.pps >= 56) || 60;
     const minor = step / 5;
@@ -1706,9 +1806,9 @@
     for (let t = Math.max(0, tStart); tx(t) < w; t += minor) {
       const x = Math.round(tx(t)) + 0.5;
       const major = Math.abs(t / step - Math.round(t / step)) < 1e-6;
-      ctx.moveTo(x, bot);
-      ctx.lineTo(x, bot + (major ? 8 : 4));
-      if (major) ctx.fillText(fmtTime(t).replace(/\.0$/, ''), x, bot + 10);
+      ctx.moveTo(x, rul);
+      ctx.lineTo(x, rul + (major ? 8 : 4));
+      if (major) ctx.fillText(fmtTime(t).replace(/\.0$/, ''), x, rul + 10);
     }
     ctx.stroke();
 
@@ -1734,10 +1834,22 @@
     }
   }
 
+  function updateCount() {
+    const el = $('#btnBeat'), on = beatShown();
+    const b = on ? beatAt(S.time) : null;
+    const html = on ? `♩ ${b.n < 0 ? '–' : `${b.eight}<i>-</i><b>${b.count}</b>`}` : '♩ 박자';
+    if (el.dataset.now !== html) { el.dataset.now = html; el.innerHTML = html; el.classList.toggle('count', on); }
+    if ($('#beatDialog').open) {
+      const big = $('#beatNow'), ok = project.beat && beatAt(S.time).n >= 0, c = ok ? beatAt(S.time).count : 0;
+      big.textContent = ok ? c : '–';
+      big.classList.toggle('one', c === 1);
+    }
+  }
   function drawAll() {
     drawStage();
     drawTimeline();
     $('#timeLabel').textContent = fmtTime(S.time);
+    updateCount();
     updateToolState();
     if (lightUiFi !== editIdx()) renderLights(); // 이동 구간에 들어가거나 나오면 조명 탭도 바꿈
   }
@@ -1806,6 +1918,7 @@
     const b = $('#btnPlay');
     b.textContent = S.playing ? '❚❚' : '▶';
     b.setAttribute('aria-label', S.playing ? '일시정지' : '재생');
+    $('#btnBeatPlay').textContent = S.playing ? '❚❚ 멈춤' : '▶ 재생';
   };
 
   /* ---------- 무대 조작 ---------- */
@@ -1995,7 +2108,9 @@
         return clampPos(p);
       };
       const f = fs()[drag.fi];
-      for (const [id, p0] of Object.entries(drag.start)) f.positions[id] = moved(p0);
+      // 무대 밖 댄서만 골라 끌면 무대로 들어오고, 여럿과 함께 끌면 밖에 그대로 둠
+      const bring = Object.values(drag.start).every((p) => p.off) && !Object.keys(drag.startP).length;
+      for (const [id, p0] of Object.entries(drag.start)) f.positions[id] = p0.off && !bring ? { ...p0 } : moved(p0);
       for (const [id, p0] of Object.entries(drag.startP)) f.propPos[id] = { ...moved(p0), rot: p0.rot || 0 };
     } else {
       marquee = { x0: drag.sx, y0: drag.sy, x1: sx, y1: sy };
@@ -2053,6 +2168,7 @@
 
   /* ---------- 타임라인 조작 ---------- */
   let tdrag = null;
+  const snapOn = (e) => beatShown() && project.beat.snap && !e.altKey;
   function hitComment(x, y) {
     if (Math.abs(y - TL.cy) > 9) return null;
     let best = null, bd = 9;
@@ -2132,10 +2248,12 @@
     const prevEnd = i > 0 ? fEnd(list[i - 1]) : 0;
     const nextStart = i < list.length - 1 ? list[i + 1].start : Infinity;
     if (tdrag.kind === 'move') {
-      f.start = round1(clamp(tdrag.start0 + dt, prevEnd, nextStart - f.dur));
+      const want = tdrag.start0 + dt;
+      f.start = round3(clamp(snapOn(e) ? nearBeat(want) : round1(want), prevEnd, nextStart - f.dur));
       S.time = f.start;
     } else {
-      f.dur = round1(clamp(tdrag.dur0 + dt, 0.2, nextStart - f.start));
+      const want = f.start + tdrag.dur0 + dt;
+      f.dur = round3(clamp((snapOn(e) ? nearBeat(want) : round1(want)) - f.start, 0.2, nextStart - f.start));
     }
     S.selF = f.id;
     renderInspector();
@@ -2197,21 +2315,28 @@
     const fi = editIdx();
     if (fi < 0) { toast(S.playing ? '재생을 멈추고 쓰세요' : '대형 블록 위에서만 쓸 수 있습니다'); return; }
     // 고른 댄서와 소품을 한데 모아 다룸(아무것도 안 골랐으면 댄서 모두)
+    if (tool === 'exit') {
+      if (!S.sel.size) { toast('먼저 등장하거나 퇴장할 댄서를 고르세요'); return; }
+      openExit(fi);
+      return;
+    }
     const posD = editPositions(fi), posP = editPropPositions(fi);
-    const ds = targets();
-    if (!ds.length) { toast('댄서가 없습니다'); return; }
+    const keepOff = ['swap', 'copy', 'paste'].includes(tool); // 나머지 도구는 무대 위에 있는 사람만 옮김
+    const ds = targets().filter((d) => keepOff || !(posD[d.id] && posD[d.id].off));
+    if (!ds.length) { toast(project.dancers.length ? '무대 위에 있는 댄서가 없습니다' : '댄서가 없습니다'); return; }
     const isProp = (d) => project.props.includes(d);
-    const all = project.dancers.length > 0 && project.dancers.every((d) => ds.includes(d));
+    const all = project.dancers.length > 0 && project.dancers.every((d) => ds.includes(d) || posD[d.id].off);
     const pos = {};
     for (const d of ds) pos[d.id] = { ...(isProp(d) ? posP : posD)[d.id] };
     const turn = (d, fn) => { if (isProp(d)) pos[d.id].rot = fn(pos[d.id].rot || 0); };
     const c = centroid(pos, ds);
     const set = (d, p) => { pos[d.id] = { ...pos[d.id], ...clampPos(p) }; };
-    const place = (d, p) => { pos[d.id] = { ...pos[d.id], x: p.x, y: p.y }; };
+    const place = (d, p) => { pos[d.id] = { ...pos[d.id], x: p.x, y: p.y, off: p.off }; };
     switch (tool) {
       case 'swap': {
         if (ds.length !== 2 || !(S.sel.size + S.selP.size)) { toast('자리를 바꿀 둘을 골라 주세요 (Shift+클릭)'); return; }
         const a = { ...pos[ds[0].id] };
+        if ((a.off || pos[ds[1].id].off) && S.selP.size) { toast('소품은 무대 밖으로 보낼 수 없습니다'); return; }
         place(ds[0], pos[ds[1].id]);
         place(ds[1], a);
         break;
@@ -2276,6 +2401,150 @@
     }
     for (const d of ds) (isProp(d) ? posP : posD)[d.id] = pos[d.id];
     commit();
+  }
+
+  function openExit(fi) {
+    const names = project.dancers.filter((d) => S.sel.has(d.id)).map((d) => d.name);
+    $('#exitWho').textContent = `${fs()[fi].name} · ${names.length > 4 ? `${names.slice(0, 4).join(', ')} 외 ${names.length - 4}명` : names.join(', ')}`;
+    $('#exitRest').checked = false;
+    $('#exitRestRow').hidden = fi >= fs().length - 1;
+    $('#exitDialog').showModal();
+  }
+  /** 고른 댄서를 무대 밖으로 보내거나(side), 무대로 부름(side 가 '') */
+  function applyExit(side) {
+    const fi = editIdx();
+    $('#exitDialog').close();
+    if (fi < 0) return;
+    const last = $('#exitRest').checked ? fs().length - 1 : fi;
+    let n = 0;
+    for (let i = fi; i <= last; i++) {
+      const map = editPositions(i);
+      const free = (id, p, gap) => Object.entries(map).every(([k, q]) => k === id || Math.hypot(q.x - p.x, q.y - p.y) > gap);
+      for (const d of project.dancers) {
+        if (!S.sel.has(d.id)) continue;
+        const cur = map[d.id];
+        if (side) {
+          const p = offSpot(side, nearestOnDeck(cur));
+          // 같은 곳으로 나가는 사람끼리 겹치지 않게 조금씩 비켜 섬
+          const key = side === 'back' ? 'x' : 'y', base = p[key];
+          for (let k = 1; k < 24 && !free(d.id, p, 0.7); k++) {
+            const to = base + Math.ceil(k / 2) * 0.8 * (k % 2 ? -1 : 1);
+            const q = offSpot(side, { ...p, [key]: to });
+            if (Math.abs(q[key] - to) < 1e-6) p[key] = to;
+          }
+          map[d.id] = p;
+          n++;
+        } else if (cur.off) {
+          // 가까운 대형에서 서 있던 자리로, 없거나 누가 있으면 빈자리로
+          let p = null;
+          for (let g = 1; g < fs().length && !p; g++) {
+            for (const j of [i - g, i + g]) {
+              const q = fs()[j] && fs()[j].positions[d.id];
+              if (!p && q && !q.off && free(d.id, q, 0.6)) p = { x: q.x, y: q.y };
+            }
+          }
+          map[d.id] = p || clampPos(freeSpot(map));
+          n++;
+        }
+      }
+    }
+    if (!n) { toast('이미 무대 위에 있습니다'); return; }
+    commit();
+    toast(side ? `${OFF_NAMES[side]}으로 퇴장합니다. 재생하면 이 대형으로 오는 동안 걸어 나갑니다` : '무대로 등장합니다. 끌어서 자리를 잡으세요');
+  }
+
+  /* ---------- 박자 맞추기 ---------- */
+  let taps = [];
+  function renderBeat() {
+    const b = project.beat;
+    const set = (id, v) => { const el = $(id); if (document.activeElement !== el) el.value = v; };
+    $('#bShow').checked = beatShown();
+    set('#bBpm', b ? round2(b.bpm) : '');
+    set('#bOffset', b ? round2(b.offset) : '');
+    $('#bSnap').checked = !b || b.snap;
+    for (const id of ['#bOffset', '#bSnap', '#btnBeatHere', '#btnBeatAll', '#btnBeatMinus', '#btnBeatPlus', '#btnOffMinus', '#btnOffPlus', '#bShow']) $(id).disabled = !b;
+    $('#btnBeatPlay').textContent = S.playing ? '❚❚ 멈춤' : '▶ 재생';
+  }
+  function setBeat(ch) {
+    project.beat = { bpm: 120, offset: 0, show: true, snap: true, ...project.beat, ...ch };
+    project.beat.bpm = clamp(project.beat.bpm, 40, 240);
+    project.beat.offset = round3(Math.max(0, project.beat.offset));
+    renderBeat();
+    drawAll();
+  }
+  /** 누른 시간들에 직선을 맞춰 빠르기와 첫 박을 구함 */
+  function tapBeat() {
+    const now = performance.now() / 1000, media = S.playing;
+    const prev = taps[taps.length - 1];
+    if (prev && (now - prev.now > 2.5 || prev.media !== media)) taps = [];
+    // S.time 은 화면을 그릴 때만 바뀌므로 지금 순간의 재생 위치를 따로 구함
+    const at = S.useAudio && !audio.paused ? audio.currentTime : S.time + Math.max(0, now - S.lastTs / 1000) * S.speed;
+    taps.push({ now, media, t: media ? at : now });
+    const n = taps.length;
+    if (n < 4) { $('#tapInfo').textContent = `${n}번 눌렀습니다. 계속 누르세요`; return; }
+    const mt = taps.reduce((s, p) => s + p.t, 0) / n, mi = (n - 1) / 2;
+    let sxy = 0, sxx = 0;
+    taps.forEach((p, i) => { sxy += (i - mi) * (p.now * (media ? S.speed : 1)); // 간격은 시계로 잼
+      sxx += (i - mi) ** 2; });
+    const slope = sxy / sxx;
+    if (!(slope > 0.2)) return;
+    const bpm = Math.round(60 / slope); // 노래 빠르기는 거의 정수
+    const ch = { bpm };
+    if (media) {
+      const len = 60 / bpm;
+      ch.offset = (((mt - mi * len) % (len * 8)) + len * 8) % (len * 8); // 첫 번째로 누른 박이 1
+    }
+    setBeat(ch);
+    $('#tapInfo').textContent = `${n}번 누름 · 빠르기 ${bpm}${n < 16 ? ' (16번 이상 누르면 더 정확합니다)' : ''}`;
+  }
+  /** 모든 대형의 시작과 끝을 가장 가까운 박자로 */
+  function snapAllToBeat() {
+    let end = 0;
+    for (const f of fs()) {
+      const s = Math.max(end, nearBeat(f.start));
+      const e = Math.max(round3(s + beatLen()), nearBeat(fEnd(f)));
+      f.start = s;
+      f.dur = round3(e - s);
+      end = e;
+    }
+    S.time = (fs()[Math.max(0, selFormation())] || { start: 0 }).start + 0.001;
+    commit();
+    toast('모든 대형을 박자에 맞췄습니다');
+  }
+  function bindBeat() {
+    const dlg = $('#beatDialog');
+    let before = '', started = false;
+    $('#btnBeat').addEventListener('click', () => {
+      before = JSON.stringify(project.beat || null);
+      taps = [];
+      started = false;
+      $('#tapInfo').textContent = '';
+      dlg.showModal();
+      renderBeat();
+      updateCount();
+    });
+    dlg.addEventListener('close', () => {
+      if (started && S.playing) pause();
+      if (JSON.stringify(project.beat || null) !== before) commit();
+      else drawAll();
+    });
+    $('#btnBeatPlay').addEventListener('click', () => { taps = []; if (S.playing) pause(); else { started = true; play(); } renderBeat(); });
+    $('#btnTap').addEventListener('pointerdown', (e) => { e.preventDefault(); tapBeat(); });
+    $('#btnTap').addEventListener('click', (e) => { if (e.detail === 0) tapBeat(); }); // 키보드로 누를 때
+    $('#bShow').addEventListener('change', (e) => setBeat({ show: e.target.checked }));
+    $('#bSnap').addEventListener('change', (e) => setBeat({ snap: e.target.checked }));
+    $('#bBpm').addEventListener('change', (e) => { const v = Number(e.target.value); if (v) setBeat({ bpm: v }); e.target.value = project.beat ? round2(project.beat.bpm) : ''; });
+    $('#bOffset').addEventListener('change', (e) => setBeat({ offset: Number(e.target.value) || 0 }));
+    const nudge = (id, fn) => $(id).addEventListener('click', () => setBeat(fn(project.beat)));
+    nudge('#btnBeatMinus', (b) => ({ bpm: round2(b.bpm - 0.1) }));
+    nudge('#btnBeatPlus', (b) => ({ bpm: round2(b.bpm + 0.1) }));
+    nudge('#btnOffMinus', (b) => ({ offset: b.offset - 0.02 }));
+    nudge('#btnOffPlus', (b) => ({ offset: b.offset + 0.02 }));
+    nudge('#btnBeatHere', () => ({ offset: S.time }));
+    $('#btnBeatAll').addEventListener('click', snapAllToBeat);
+    $('#btnBeatClose').addEventListener('click', () => dlg.close());
+    $('#exitDialog').querySelectorAll('[data-exit]').forEach((b) => b.addEventListener('click', () => applyExit(b.dataset.exit)));
+    $('#btnExitClose').addEventListener('click', () => $('#exitDialog').close());
   }
 
   function updateToolState() {
@@ -2557,7 +2826,7 @@
       sz.addEventListener('change', () => commit());
       fol.addEventListener('change', () => {
         const c = cur();
-        if (!fol.value && c.follow) { const p = posOf(lightUiFi, c.follow); c.x = p.x; c.y = p.y; } // 비추던 자리에 그대로 둠
+        if (!fol.value && c.follow) { const p = clampPos(posOf(lightUiFi, c.follow)); c.x = p.x; c.y = p.y; } // 비추던 자리에 그대로 둠
         c.follow = fol.value;
         commit();
       });
@@ -2627,12 +2896,15 @@
   function addFormationAfter(baseI, copyName) {
     const list = fs();
     const base = list[baseI];
-    const gap = 2, dur = 4;
+    // 박자를 쓰면 이동 4카운트, 길이 8카운트
+    const bt = beatShown() ? beatLen() : 0;
+    const gap = bt ? bt * 4 : 2, dur = bt ? bt * 8 : 4;
+    const on = (t) => (bt ? nearBeat(t) : round1(t));
     const nf = {
       id: uid(),
       name: copyName ? `${base.name} 복사` : `대형 ${list.length + 1}`,
-      start: round1(fEnd(base) + gap),
-      dur: copyName ? base.dur : dur,
+      start: Math.max(round3(fEnd(base)), on(fEnd(base) + gap)),
+      dur: copyName ? base.dur : round3(dur),
       note: '',
       positions: Object.fromEntries(project.dancers.map((d) => [d.id, { ...posOf(baseI, d.id) }])),
       propPos: Object.fromEntries(project.props.map((o) => [o.id, { ...propPosOf(baseI, o.id) }])),
@@ -2641,8 +2913,9 @@
     };
     const next = list[baseI + 1];
     if (next) {
-      const need = fEnd(nf) + gap - next.start;
-      if (need > 0) for (let j = baseI + 1; j < list.length; j++) list[j].start = round1(list[j].start + need);
+      let need = fEnd(nf) + gap - next.start;
+      if (bt) need = Math.ceil(need / bt - 0.01) * bt; // 뒤 대형도 박자에 맞은 채로 밀림
+      if (need > 0) for (let j = baseI + 1; j < list.length; j++) list[j].start = round3(list[j].start + need);
     }
     list.splice(baseI + 1, 0, nf);
     S.selF = nf.id;
@@ -2670,9 +2943,17 @@
     const f = fs()[i];
     const set = (id, v) => { const el = $(id); if (document.activeElement !== el) el.value = v; };
     set('#fName', f.name);
-    set('#fStart', round1(f.start));
-    set('#fDur', round1(f.dur));
-    set('#fTrans', i > 0 ? round1(f.start - fEnd(fs()[i - 1])) : round1(f.start));
+    set('#fStart', round2(f.start));
+    set('#fDur', round2(f.dur));
+    set('#fTrans', i > 0 ? round2(f.start - fEnd(fs()[i - 1])) : round2(f.start));
+    const info = [];
+    if (beatShown()) {
+      const cnt = (s) => `${round1(s / beatLen())}카운트`;
+      info.push(`${beatText(f.start)}에 시작 · 길이 ${cnt(f.dur)}${i > 0 ? ` · 이동 ${cnt(f.start - fEnd(fs()[i - 1]))}` : ''}`);
+    }
+    const outs = project.dancers.filter((d) => posOf(i, d.id).off);
+    if (outs.length) info.push(`무대 밖: ${outs.map((d) => `${d.name}(${OFF_NAMES[posOf(i, d.id).off]})`).join(', ')}`);
+    $('#fInfo').innerHTML = info.map(esc).join('<br>');
     set('#fNote', f.note || '');
     $('#btnDelFormation').disabled = fs().length <= 1;
   }
@@ -2684,12 +2965,12 @@
       const i = selFormation(); if (i < 0) return;
       const f = fs()[i];
       const prevEnd = i > 0 ? fEnd(fs()[i - 1]) : 0;
-      f.start = round1(Math.max(prevEnd, Number(e.target.value) || 0));
+      f.start = round3(Math.max(prevEnd, Number(e.target.value) || 0));
       ripple(); S.time = f.start + 0.001; commit();
     });
     $('#fDur').addEventListener('change', (e) => {
       const f = cur(); if (!f) return;
-      f.dur = round1(Math.max(0.2, Number(e.target.value) || 0.2));
+      f.dur = round3(Math.max(0.2, Number(e.target.value) || 0.2));
       ripple(); commit();
     });
     $('#fTrans').addEventListener('change', (e) => {
@@ -2697,8 +2978,8 @@
       const f = fs()[i];
       const v = Math.max(0, Number(e.target.value) || 0);
       const prevEnd = i > 0 ? fEnd(fs()[i - 1]) : 0;
-      const delta = round1(prevEnd + v) - f.start;
-      for (let j = i; j < fs().length; j++) fs()[j].start = round1(fs()[j].start + delta);
+      const delta = prevEnd + v - f.start;
+      for (let j = i; j < fs().length; j++) fs()[j].start = round3(fs()[j].start + delta);
       S.time = f.start + 0.001;
       commit();
     });
@@ -3366,6 +3647,7 @@
 
     bindInspector();
     bindLights();
+    bindBeat();
     bindStageForm();
 
     window.addEventListener('keydown', (e) => {
@@ -3388,7 +3670,7 @@
         const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
         const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
         const pos = editPositions(fi);
-        for (const id of S.sel) pos[id] = clampPos({ x: pos[id].x + dx, y: pos[id].y + dy });
+        for (const id of S.sel) if (!pos[id].off) pos[id] = clampPos({ x: pos[id].x + dx, y: pos[id].y + dy });
         const pp = editPropPositions(fi);
         for (const id of S.selP) pp[id] = { ...clampPos({ x: pp[id].x + dx, y: pp[id].y + dy }), rot: pp[id].rot || 0 };
         commit();
