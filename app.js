@@ -140,6 +140,12 @@
     cam: { yaw: 0, pitch: 0.62, zoom: 1 },
   };
   const VIEW_KEY = 'stageBlocking.view.v1';
+  /** 객석 자리: 줄(f 앞, m 중간, b 뒤) + 쪽(l 왼쪽, c 가운데, r 오른쪽. 객석에서 무대를 볼 때 방향) */
+  const SEAT_NAMES = {
+    fc: '앞줄 가운데', fl: '앞줄 왼쪽', fr: '앞줄 오른쪽',
+    mc: '중간 가운데', ml: '중간 왼쪽', mr: '중간 오른쪽',
+    bc: '뒷줄 가운데', bl: '뒷줄 왼쪽', br: '뒷줄 오른쪽',
+  };
   const CAM_HOME = { yaw: 0, pitch: 0.62, zoom: 1 };
   try {
     const vw = JSON.parse(localStorage.getItem(VIEW_KEY) || 'null');
@@ -147,6 +153,7 @@
       if (['off', 'prev', 'next', 'both'].includes(vw.ghost)) S.ghost = vw.ghost;
       S.view3d = !!vw.view3d;
       if (vw.cam && isFinite(vw.cam.yaw) && isFinite(vw.cam.pitch)) S.cam = { yaw: vw.cam.yaw, pitch: clamp(vw.cam.pitch, 0.12, 1.45), zoom: clamp(vw.cam.zoom || 1, 0.5, 3) };
+      if (S.view3d && vw.cam && SEAT_NAMES[vw.cam.seat]) S.cam = { ...CAM_HOME, seat: vw.cam.seat, lookX: 0, lookY: 0 };
     }
   } catch (e) { /* 무시 */ }
   const saveView = () => { try { localStorage.setItem(VIEW_KEY, JSON.stringify({ ghost: S.ghost, view3d: S.view3d, cam: S.cam })); } catch (e) { /* 무시 */ } };
@@ -511,6 +518,14 @@
     $('#btnPick3d').setAttribute('aria-pressed', on);
     if (S.view3d) stageCv.style.cursor = on ? 'crosshair' : 'grab';
   }
+  function setCam(cam) {
+    S.cam = cam;
+    $('#seat').value = cam.seat || '';
+    $('#btnPick3d').disabled = !!cam.seat;
+    if (cam.seat) setPick3d(false);
+    saveView();
+    drawStage();
+  }
   function setView3d(on, quiet) {
     S.view3d = on;
     $('#btn2d').classList.toggle('on', !on);
@@ -519,6 +534,7 @@
     $('#stageWrap').classList.toggle('is3d', on);
     drag = null; marquee = null;
     setPick3d(false);
+    $('#btnPick3d').disabled = !!S.cam.seat;
     stageCv.style.cursor = on ? 'grab' : 'default';
     saveView();
     drawStage();
@@ -556,6 +572,22 @@
     const f = (c) => Math.round(clamp(k >= 0 ? c + (255 - c) * k : c * (1 + k), 0, 255));
     return `rgb(${f((n >> 16) & 255)}, ${f((n >> 8) & 255)}, ${f(n & 255)})`;
   };
+  /** 객석 자리의 눈 위치와 바라보는 곳 */
+  function seatView(cam) {
+    const dk = deck(), W = project.stage.width;
+    const [row, col] = cam.seat;
+    const side = col === 'l' ? -1 : col === 'r' ? 1 : 0;
+    const runway = dk.ext > 2; // 돌출이 긴 무대는 돌출 끝을 기준으로 앉음
+    const eye = {
+      x: side * (runway && row === 'f' ? dk.ew + 2.5 : W * 0.42),
+      y: -dk.hd - dk.ext - { f: runway && side ? 1.5 : 3, m: 9, b: 18 }[row],
+      z: -dk.high + (outdoor() ? 1.6 : 1.2), // 야외는 서서, 실내는 앉아서
+    };
+    const to = { x: eye.x * (row === 'f' ? 0.4 : 0.15), y: runway ? -dk.hd : 0, z: 1 };
+    const d = Math.hypot(to.x - eye.x, to.y - eye.y);
+    const ang = Math.atan2(to.x - eye.x, to.y - eye.y) + (cam.lookX || 0);
+    return { eye, tgt: { x: eye.x + Math.sin(ang) * d, y: eye.y + Math.cos(ang) * d, z: eye.z + d * Math.tan(Math.atan2(to.z - eye.z, d) + (cam.lookY || 0)) } };
+  }
   /** 카메라: yaw(좌우 돌기), pitch(내려다보는 각도), zoom */
   function makeCam(cam, w, h) {
     const dk = deck();
@@ -564,8 +596,9 @@
     const R = Math.max(W, D) * 1.6;
     const ty = -dk.ext / 2; // 보는 가운데
     const cp = Math.cos(cam.pitch);
-    const eye = { x: R * cp * Math.sin(cam.yaw), y: -R * cp * Math.cos(cam.yaw) + ty, z: R * Math.sin(cam.pitch) };
-    const tgt = { x: 0, y: ty, z: 0.6 };
+    const seat = cam.seat ? seatView(cam) : null;
+    const eye = seat ? seat.eye : { x: R * cp * Math.sin(cam.yaw), y: -R * cp * Math.cos(cam.yaw) + ty, z: R * Math.sin(cam.pitch) };
+    const tgt = seat ? seat.tgt : { x: 0, y: ty, z: 0.6 };
     let f = { x: tgt.x - eye.x, y: tgt.y - eye.y, z: tgt.z - eye.z };
     const fl = Math.hypot(f.x, f.y, f.z); f = { x: f.x / fl, y: f.y / fl, z: f.z / fl };
     let r = { x: f.y, y: -f.x, z: 0 }; // f × (0,0,1)
@@ -590,8 +623,11 @@
       }
     }
     const pad = 36;
-    const foc = Math.min((w - 2 * pad) / (x1 - x0), (h - 2 * pad) / (y1 - y0)) * (cam.zoom || 1);
-    const ox = w / 2 - foc * (x0 + x1) / 2, oy = h / 2 + foc * (y0 + y1) / 2;
+    let foc = Math.min((w - 2 * pad) / (x1 - x0), (h - 2 * pad) / (y1 - y0));
+    // 객석에서는 눈으로 보는 넓이(45~95도) 안에서만 맞춤. 앞줄은 무대 양 끝이 화면을 벗어남
+    if (seat) foc = clamp(foc, w / 2 / Math.tan(0.83), w / 2 / Math.tan(0.39));
+    foc *= cam.zoom || 1;
+    const ox = seat ? w / 2 : w / 2 - foc * (x0 + x1) / 2, oy = seat ? h * 0.56 : h / 2 + foc * (y0 + y1) / 2;
     const P = (x, y, z) => { const q = raw(x, y, z); return { x: ox + foc * q.x, y: oy - foc * q.y, z: q.z }; };
     P.eye = eye;
     /** 화면의 한 점이 가리키는, 높이 hz 인 수평면 위의 자리(지평선 위쪽이면 null) */
@@ -796,6 +832,7 @@
       for (const q of m.panels) {
         if (!pick(q)) continue;
         const pts = q.pts.map((v) => P(...v));
+        if (pts.some((p) => p.z < 0.3)) continue; // 눈 뒤에 있는 것
         poly(ctx, pts);
         if (near) ctx.fillStyle = 'rgba(43, 51, 62, .55)'; // 뒤에서 볼 때는 비쳐 보이게
         else if (q.kind === 'screen') {
@@ -815,7 +852,7 @@
       for (const { b } of list.sort((p, q) => q.z - p.z)) {
         const v = (i, j, k) => P(i ? b.x1 : b.x0, j ? b.y1 : b.y0, k ? b.z1 : b.z0);
         const face = (show, pts, color) => {
-          if (!show) return;
+          if (!show || pts.some((p) => p.z < 0.3)) return;
           poly(ctx, pts);
           ctx.fillStyle = color;
           ctx.fill();
@@ -874,7 +911,7 @@
     return L;
   }
   /** 핀 조명을 끌 수 있는 상태인지(조명 탭을 열고 멈춰 있을 때) */
-  const lightEditing = () => project.stage.lit && S.tab === 'lights' && editIdx() >= 0;
+  const lightEditing = () => !(S.view3d && S.cam.seat) && project.stage.lit && S.tab === 'lights' && editIdx() >= 0;
   /** 조명 손잡이의 화면 자리. 따라가는 조명은 댄서를 끌면 되므로 뺌 */
   function lightHandles() {
     if (!lightEditing()) return [];
@@ -945,7 +982,8 @@
     ctx.fillStyle = rgba(L.wash.rgb, 0.05 * L.wash.level);
     ctx.fillRect(0, 0, w, h);
     ctx.save();
-    poly(ctx, edge.map((p) => P(p.x, p.y, 0)));
+    // 눈이 무대 바닥보다 낮으면 바닥이 안 보임
+    if (P.eye.z > 0.03) poly(ctx, edge.map((p) => P(p.x, p.y, 0))); else ctx.beginPath();
     ctx.clip();
     ctx.fillStyle = rgba(L.wash.rgb, 0.2 * L.wash.level);
     ctx.fillRect(0, 0, w, h);
@@ -1007,8 +1045,10 @@
     // 바닥
     const floor = (x0, x1) => [P(x0, -F, 0), P(x1, -F, 0), P(x1, D / 2, 0), P(x0, D / 2, 0)];
     const edge = deckOutline();
+    const under = P.eye.z <= 0.03; // 눈이 무대 바닥보다 낮음: 바닥은 안 보이고 앞면이 발을 가림
     // 무대 옆면(높이): 카메라 쪽을 보는 면만, 먼 것부터
-    if (dk.high > 0) {
+    const drawWalls = (tint) => {
+      if (!(dk.high > 0)) return;
       const walls = [];
       edge.forEach((p, i) => {
         const q = edge[(i + 1) % edge.length];
@@ -1019,13 +1059,16 @@
       });
       walls.sort((m, n) => n.z - m.z).forEach((f) => {
         poly(ctx, f.pts);
-        ctx.fillStyle = f.front ? '#2b333e' : '#222932';
+        const col = f.front ? '#2b333e' : '#222932';
+        ctx.fillStyle = tint ? tint(col, { x: 0, y: -F }) : col;
         ctx.fill();
         ctx.strokeStyle = '#3b4450';
         ctx.lineWidth = 1;
         ctx.stroke();
       });
-    }
+    };
+    if (!under) {
+    drawWalls();
     ctx.save();
     poly(ctx, edge.map((p) => P(p.x, p.y, 0)));
     ctx.fillStyle = '#181c22';
@@ -1062,13 +1105,14 @@
     ctx.moveTo(cA.x, cA.y); ctx.lineTo(cB.x, cB.y);
     ctx.moveTo(cC.x, cC.y); ctx.lineTo(cD.x, cD.y);
     ctx.stroke();
+    }
     ctx.fillStyle = '#8b95a3';
     ctx.font = '13px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const la = P(0, -F - 0.7, -dk.high), lb = P(0, D / 2, wallH + 0.3);
-    if (la.z > 0.1) ctx.fillText('객석 (청중)', la.x, la.y);
-    if (!st.truss) ctx.fillText('무대 뒤', lb.x, lb.y);
+    if (la.z > 0.1 && !o.cam.seat) ctx.fillText('객석 (청중)', la.x, la.y);
+    if (!st.truss && !o.cam.seat) ctx.fillText('무대 뒤', lb.x, lb.y);
 
     const fr = frameAt(t);
     const bodyR = clamp(st.dot / 2, 0.15, 0.4);
@@ -1083,7 +1127,7 @@
     const tone = (hex, p) => (Lt ? Lt.tint(hex, p) : hex);
 
     // 동선(바닥에 그림)
-    if (o.paths) {
+    if (o.paths && !under) {
       let fromI = -1, toI = -1;
       if (fr.mode === 'f' && fr.i > 0) { fromI = fr.i - 1; toI = fr.i; }
       if (fr.mode === 't') { fromI = fr.from; toI = fr.to; }
@@ -1129,6 +1173,7 @@
     }
     for (const m of wedges()) items.push({ z: P(m.x, m.y, 0.2).z, draw: () => drawWedge(m) });
     items.sort((a, b) => b.z - a.z).forEach((it) => it.draw());
+    if (under) drawWalls(tone);
     if (st.truss) drawTruss(ctx, P, true);
 
     /** 모니터 스피커: 소리 나는 비스듬한 면이 무대 안쪽을 봄 */
@@ -1156,7 +1201,7 @@
       ctx.save();
       ctx.globalAlpha = alpha;
       // 그림자
-      poly(ctx, floorCircle(p.x, p.y, bodyR * 1.1));
+      if (under) ctx.beginPath(); else poly(ctx, floorCircle(p.x, p.y, bodyR * 1.1));
       ctx.fillStyle = ghostKind ? 'rgba(0,0,0,0)' : 'rgba(0, 0, 0, .45)';
       ctx.fill();
       if (ghostKind) {
@@ -1194,7 +1239,7 @@
       ctx.arc(head.x, head.y, hr, 0, Math.PI * 2);
       ctx.fillStyle = hg;
       ctx.fill();
-      if (o.live && !ghostKind && S.sel.has(d.id)) {
+      if (o.live && !ghostKind && !under && S.sel.has(d.id)) {
         ctx.globalAlpha = 1;
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 2;
@@ -1234,7 +1279,7 @@
         ctx.fillStyle = shade(col, f.lit ? -0.35 : -0.5);
         ctx.fill();
       }
-      poly(ctx, topP);
+      if (P.eye.z > H) poly(ctx, topP); else ctx.beginPath(); // 눈보다 높은 윗면은 안 보임
       ctx.fillStyle = col;
       ctx.fill();
       if (o.live && S.selP.has(pr.id)) {
@@ -1256,7 +1301,42 @@
     }
 
     if (gh.length) drawGhostLegend(ctx, gh, 14, h - 14);
+    if (o.live && o.cam.seat && project.dancers.length > 1) drawHidden(ctx, w, h - 20, hiddenFrom(P, fr));
     return fr;
+  }
+
+  /** 객석에서 볼 때 앞사람에게 절반 넘게 가려진 댄서들 */
+  function hiddenFrom(P, fr) {
+    const bodyR = clamp(project.stage.dot / 2, 0.15, 0.4);
+    const list = project.dancers.map((d) => {
+      const p = fr.pos[d.id] || { x: 0, y: 0 };
+      const a = P(p.x, p.y, 0), b = P(p.x, p.y, 1.7), r = P.size(bodyR, a.z);
+      return { d, x: a.x, r, y0: b.y, y1: a.y, z: a.z };
+    });
+    return list.filter((m) => {
+      const front = list.filter((o) => o.z < m.z - 0.05 && Math.abs(o.x - m.x) < o.r + m.r);
+      if (!front.length) return false;
+      let n = 0;
+      for (let i = 0; i < 7; i++) for (let j = 0; j < 7; j++) {
+        const x = m.x + ((i - 3) / 3.5) * m.r, y = m.y0 + ((j + 0.5) / 7) * (m.y1 - m.y0);
+        if (front.some((o) => Math.abs(x - o.x) <= o.r && y >= o.y0 && y <= o.y1)) n++;
+      }
+      return n > 24;
+    }).map((m) => m.d.name);
+  }
+  function drawHidden(ctx, w, y, names) {
+    const label = names.length ? `절반 넘게 가려짐: ${names.slice(0, 4).join(', ')}${names.length > 4 ? ` 외 ${names.length - 4}명` : ''}` : '많이 가려진 사람 없음';
+    ctx.save();
+    ctx.font = '600 13px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const bw = Math.min(w - 16, ctx.measureText(label).width + 24);
+    roundRect(ctx, w / 2 - bw / 2, y - 13, bw, 26, 13);
+    ctx.fillStyle = 'rgba(17, 20, 24, .85)';
+    ctx.fill();
+    ctx.fillStyle = names.length ? '#fbbf24' : '#8b95a3';
+    ctx.fillText(label, w / 2, y, bw - 12);
+    ctx.restore();
   }
 
   /** v 가 없으면 화면에, v = { ctx, w, h, t, scale } 이면 영상 프레임에 그림 */
@@ -1916,6 +1996,11 @@
         return;
       }
     }
+    if (S.view3d && S.cam.seat) { // 객석에서는 고치지 않고 둘러보기만
+      drag = { kind: 'look', sx, sy, x0: S.cam.lookX || 0, y0: S.cam.lookY || 0, moved: false };
+      stageCv.style.cursor = 'grabbing';
+      return;
+    }
     const lt = hitLight(sx, sy);
     if (lt) {
       const fi = editIdx();
@@ -1969,6 +2054,7 @@
     if (!drag) {
       const rect = stageCv.getBoundingClientRect();
       const hx = e.clientX - rect.left, hy = e.clientY - rect.top;
+      if (S.view3d && S.cam.seat) { stageCv.style.cursor = 'grab'; return; }
       if (hitLight(hx, hy)) { stageCv.style.cursor = 'move'; return; }
       if (S.view3d) { stageCv.style.cursor = hit3D(hx, hy) ? 'move' : pick3d || e.shiftKey ? 'crosshair' : 'grab'; return; }
       stageCv.style.cursor = hitDancer(hx, hy) || hitProp(hx, hy) ? 'grab' : 'default';
@@ -1986,6 +2072,12 @@
     }
     if (!drag.moved && Math.hypot(sx - drag.sx, sy - drag.sy) < (touchMode ? 6 : 3)) return;
     drag.moved = true;
+    if (drag.kind === 'look') {
+      S.cam.lookX = clamp(drag.x0 - (sx - drag.sx) * 0.002, -0.35, 0.35);
+      S.cam.lookY = clamp(drag.y0 + (sy - drag.sy) * 0.002, -0.25, 0.25);
+      drawStage();
+      return;
+    }
     if (drag.kind === 'orbit') {
       S.cam.yaw = drag.yaw - (sx - drag.sx) * 0.008;
       S.cam.pitch = clamp(drag.pitch + (sy - drag.sy) * 0.006, 0.12, 1.45);
@@ -2033,7 +2125,7 @@
       renderPropList();
       drawAll();
     }
-    if (drag.kind === 'orbit') { drag = null; stageCv.style.cursor = 'grab'; saveView(); return; }
+    if (drag.kind === 'orbit' || drag.kind === 'look') { drag = null; stageCv.style.cursor = 'grab'; saveView(); return; }
     if ((drag.kind === 'move' || drag.kind === 'light') && drag.moved) commit();
     else if (drag.kind === 'move' && drag.unpick) { drag.unpick(); renderDancerList(); renderPropList(); }
     else if (drag.kind === 'marquee') {
@@ -3323,8 +3415,16 @@
       setPick3d(!pick3d);
       if (pick3d) toast('빈 곳에서 끌어 네모를 그리면 그 안의 댄서와 소품을 고릅니다');
     });
-    $('#btnCamHome').addEventListener('click', () => { S.cam = { ...CAM_HOME }; saveView(); drawStage(); });
-    $('#btnCamTop').addEventListener('click', () => { S.cam = { yaw: 0, pitch: 1.45, zoom: 1 }; saveView(); drawStage(); });
+    $('#btnCamHome').addEventListener('click', () => setCam({ ...CAM_HOME }));
+    $('#btnCamTop').addEventListener('click', () => setCam({ yaw: 0, pitch: 1.45, zoom: 1 }));
+    for (const [k, v] of Object.entries(SEAT_NAMES)) $('#seat').add(new Option(v, k));
+    $('#seat').value = S.cam.seat || '';
+    $('#seat').addEventListener('change', (e) => {
+      const seat = e.target.value;
+      setCam(seat ? { ...CAM_HOME, seat, lookX: 0, lookY: 0 } : { ...CAM_HOME });
+      if (seat) toast('객석에서 보는 중입니다. 끌면 둘러보고, 자리를 고치려면 "정면"을 누르세요');
+      e.target.blur(); // 스페이스로 바로 재생할 수 있게
+    });
     stageCv.addEventListener('wheel', (e) => {
       if (!S.view3d) return;
       e.preventDefault();
@@ -3333,7 +3433,7 @@
       clearTimeout(stageCv._zt);
       stageCv._zt = setTimeout(saveView, 300);
     }, { passive: false });
-    stageCv.addEventListener('dblclick', (e) => { const q = stageCv.getBoundingClientRect(); if (S.view3d && !hit3D(e.clientX - q.left, e.clientY - q.top)) { S.cam = { ...CAM_HOME }; saveView(); drawStage(); } });
+    stageCv.addEventListener('dblclick', (e) => { const q = stageCv.getBoundingClientRect(); if (S.view3d && (S.cam.seat || !hit3D(e.clientX - q.left, e.clientY - q.top))) setCam(S.cam.seat ? { ...S.cam, zoom: 1, lookX: 0, lookY: 0 } : { ...CAM_HOME }); });
     setView3d(S.view3d, true);
     $('#speed').addEventListener('change', (e) => { S.speed = Number(e.target.value); audio.playbackRate = S.speed; });
     $('#btnZoomIn').addEventListener('click', () => zoomAt(tx(S.time), 1.4));
