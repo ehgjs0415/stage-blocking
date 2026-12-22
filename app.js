@@ -270,6 +270,7 @@
   const tctx = tlCv.getContext('2d');
   let G = { scale: 40, cx: 0, cy: 0 };
   let marquee = null;
+  let pick3d = false; // 3D에서 '여러 명' 버튼을 켠 상태
 
   function fitCanvas(cv, ctx) {
     const dpr = window.devicePixelRatio || 1;
@@ -411,6 +412,13 @@
     drawStage();
     if (announce) toast(GHOST_NAMES[mode]);
   }
+  /** 켜 두면 3D에서 빈 곳을 끌 때 화면을 돌리는 대신 네모를 그려 고름 */
+  function setPick3d(on) {
+    pick3d = on;
+    $('#btnPick3d').classList.toggle('on', on);
+    $('#btnPick3d').setAttribute('aria-pressed', on);
+    if (S.view3d) stageCv.style.cursor = on ? 'crosshair' : 'grab';
+  }
   function setView3d(on, quiet) {
     S.view3d = on;
     $('#btn2d').classList.toggle('on', !on);
@@ -418,6 +426,7 @@
     $('#camTools').hidden = !on;
     $('#stageWrap').classList.toggle('is3d', on);
     drag = null; marquee = null;
+    setPick3d(false);
     stageCv.style.cursor = on ? 'grab' : 'default';
     saveView();
     drawStage();
@@ -890,6 +899,17 @@
   }
 
   /** v 가 없으면 화면에, v = { ctx, w, h, t, scale } 이면 영상 프레임에 그림 */
+  function drawMarquee(ctx) {
+    if (marquee) {
+      const x = Math.min(marquee.x0, marquee.x1), y = Math.min(marquee.y0, marquee.y1);
+      ctx.fillStyle = 'rgba(45, 212, 191, .12)';
+      ctx.strokeStyle = 'rgba(45, 212, 191, .7)';
+      ctx.lineWidth = 1;
+      ctx.fillRect(x, y, Math.abs(marquee.x1 - marquee.x0), Math.abs(marquee.y1 - marquee.y0));
+      ctx.strokeRect(x + 0.5, y + 0.5, Math.abs(marquee.x1 - marquee.x0), Math.abs(marquee.y1 - marquee.y0));
+    }
+  }
+
   function drawStage(v) {
     const savedG = G;
     let ctx, w, h, t;
@@ -903,6 +923,7 @@
     if (v ? v.view3d : S.view3d) {
       const fr3 = draw3D(ctx, w, h, t, v ? { paths: v.paths, ghost: v.ghost, cam: v.cam || S.cam } : { paths: S.showPaths, ghost: S.ghost, cam: S.cam, live: true });
       if (v) return fr3;
+      drawMarquee(ctx);
       updateBadge(fr3);
       updateCommentOverlay(fr3);
       return;
@@ -1138,14 +1159,7 @@
 
     if (v) { G = savedG; return fr; }
 
-    if (marquee) {
-      const x = Math.min(marquee.x0, marquee.x1), y = Math.min(marquee.y0, marquee.y1);
-      ctx.fillStyle = 'rgba(45, 212, 191, .12)';
-      ctx.strokeStyle = 'rgba(45, 212, 191, .7)';
-      ctx.lineWidth = 1;
-      ctx.fillRect(x, y, Math.abs(marquee.x1 - marquee.x0), Math.abs(marquee.y1 - marquee.y0));
-      ctx.strokeRect(x + 0.5, y + 0.5, Math.abs(marquee.x1 - marquee.x0), Math.abs(marquee.y1 - marquee.y0));
-    }
+    drawMarquee(ctx);
 
     updateBadge(fr);
     updateCommentOverlay(fr);
@@ -1484,19 +1498,21 @@
       pinch.set(e.pointerId, { x: sx, y: sy });
       if (pinch.size === 2) {
         if (drag && (drag.kind === 'move' || drag.kind === 'prop') && drag.moved) commit();
+        marquee = null;
         const [a, b] = [...pinch.values()];
         drag = { kind: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, zoom0: S.cam.zoom, moved: true };
         return;
       }
     }
     const h3 = S.view3d ? hit3D(sx, sy) : null;
-    if (S.view3d && !h3) {
-      drag = { kind: 'orbit', sx, sy, yaw: S.cam.yaw, pitch: S.cam.pitch, moved: false, add: e.shiftKey || e.ctrlKey || e.metaKey };
+    const multi = e.shiftKey || e.ctrlKey || e.metaKey;
+    if (S.view3d && !h3 && !multi && !pick3d) {
+      drag = { kind: 'orbit', sx, sy, yaw: S.cam.yaw, pitch: S.cam.pitch, moved: false };
       stageCv.style.cursor = 'grabbing';
       return;
     }
-    const d = h3 ? h3.d : hitDancer(sx, sy);
-    const pr = h3 ? h3.o : d ? null : hitProp(sx, sy);
+    const d = h3 ? h3.d : S.view3d ? null : hitDancer(sx, sy);
+    const pr = h3 ? h3.o : d || S.view3d ? null : hitProp(sx, sy);
     const h = h3 ? h3.h : null; // 3D에서 집은 높이(2D면 null)
     if (pr) {
       S.sel.clear();
@@ -1516,10 +1532,10 @@
     }
     if (S.selProp) { S.selProp = null; renderPropList(); }
     if (d) {
-      if (e.shiftKey || e.ctrlKey || e.metaKey) {
+      if (multi) {
         if (S.sel.has(d.id)) S.sel.delete(d.id); else S.sel.add(d.id);
       } else if (!S.sel.has(d.id)) {
-        S.sel.clear();
+        if (!(S.view3d && pick3d)) S.sel.clear(); // '여러 명'을 켜면 누를 때마다 더함
         S.sel.add(d.id);
       }
       const fi = editIdx();
@@ -1532,7 +1548,7 @@
       }
       renderDancerList();
     } else {
-      drag = { kind: 'marquee', sx, sy, add: e.shiftKey || e.ctrlKey || e.metaKey, moved: false };
+      drag = { kind: 'marquee', sx, sy, add: multi, moved: false };
       marquee = null;
     }
     drawAll();
@@ -1542,7 +1558,7 @@
     if (!drag) {
       const rect = stageCv.getBoundingClientRect();
       const hx = e.clientX - rect.left, hy = e.clientY - rect.top;
-      if (S.view3d) { stageCv.style.cursor = hit3D(hx, hy) ? 'move' : 'grab'; return; }
+      if (S.view3d) { stageCv.style.cursor = hit3D(hx, hy) ? 'move' : pick3d || e.shiftKey ? 'crosshair' : 'grab'; return; }
       stageCv.style.cursor = hitDancer(hx, hy) || hitProp(hx, hy) ? 'grab' : 'default';
       return;
     }
@@ -1592,7 +1608,7 @@
     if (e && e.pointerId != null) pinch.delete(e.pointerId);
     if (!drag) return;
     if (drag.kind === 'pinch') { if (pinch.size === 0) { drag = null; saveView(); } return; }
-    if (drag.kind === 'orbit' && !drag.moved && !drag.add && (S.sel.size || S.selProp)) { // 빈 곳을 톡 치면 선택 해제
+    if (drag.kind === 'orbit' && !drag.moved && (S.sel.size || S.selProp)) { // 빈 곳을 톡 치면 선택 해제
       S.sel.clear();
       S.selProp = null;
       renderDancerList();
@@ -1607,16 +1623,20 @@
         const y0 = Math.min(marquee.y0, marquee.y1), y1 = Math.max(marquee.y0, marquee.y1);
         const fr = frameAt(S.time);
         if (!drag.add) S.sel.clear();
+        const inBox = (p) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1;
+        const P = S.view3d ? makeCam(S.cam, stageCv.clientWidth, stageCv.clientHeight) : null;
         for (const d of project.dancers) {
-          const p = toScreen(fr.pos[d.id] || { x: 0, y: 0 });
-          if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) S.sel.add(d.id);
+          const w = fr.pos[d.id] || { x: 0, y: 0 };
+          // 3D에서는 발끝부터 머리까지 어디든 네모에 걸리면 고름
+          if (P ? [0, 0.4, 0.85, 1.3, 1.7].some((z) => inBox(P(w.x, w.y, z))) : inBox(toScreen(w))) S.sel.add(d.id);
         }
+        if (P && pick3d && S.sel.size) setPick3d(false); // 골랐으면 바로 끌거나 돌릴 수 있게 끔
       } else if (!drag.add) S.sel.clear();
       renderDancerList();
     }
     drag = null;
     marquee = null;
-    stageCv.style.cursor = 'default';
+    stageCv.style.cursor = !S.view3d ? 'default' : pick3d ? 'crosshair' : 'grab';
     drawAll();
   }
   stageCv.addEventListener('pointerup', endStageDrag);
@@ -2721,6 +2741,10 @@
     $('#ghost').addEventListener('change', (e) => setGhost(e.target.value));
     $('#btn2d').addEventListener('click', () => setView3d(false));
     $('#btn3d').addEventListener('click', () => setView3d(true));
+    $('#btnPick3d').addEventListener('click', () => {
+      setPick3d(!pick3d);
+      if (pick3d) toast('빈 곳에서 끌어 네모를 그리면 그 안의 댄서를 고릅니다');
+    });
     $('#btnCamHome').addEventListener('click', () => { S.cam = { ...CAM_HOME }; saveView(); drawStage(); });
     $('#btnCamTop').addEventListener('click', () => { S.cam = { yaw: 0, pitch: 1.45, zoom: 1 }; saveView(); drawStage(); });
     stageCv.addEventListener('wheel', (e) => {

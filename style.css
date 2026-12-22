@@ -195,6 +195,7 @@ dialog ul { padding-left: 18px; }
 .seg button.on { background: var(--accent); color: #062723; }
 .cam-tools { display: flex; gap: 4px; }
 .btn.small { padding: 3px 9px; font-size: 12px; background: rgba(17, 20, 24, .85); }
+#btnPick3d.on { background: #2dd4bf; color: #0b1512; border-color: #2dd4bf; }
 #ghost { max-width: 120px; }
 
 #btnMore { display: none; }
