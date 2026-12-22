@@ -209,6 +209,13 @@ dialog ul { padding-left: 18px; }
   padding: 4px 12px; border-radius: 999px; cursor: pointer;
 }
 .seg button.on { background: var(--accent); color: #062723; }
+.scr-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 6px; }
+.scr-grid:empty { display: none; }
+.scr-tile { position: relative; }
+.scr-tile .pick { display: block; width: 100%; aspect-ratio: 16 / 9; border: 2px solid var(--line); border-radius: 8px; background: #0d1014 center / cover no-repeat; color: var(--muted); font-size: 12px; cursor: pointer; }
+.scr-tile.on .pick { border-color: var(--accent); }
+.scr-tile .x { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border: 0; border-radius: 50%; background: rgba(17, 20, 24, .8); color: #fff; font-size: 12px; cursor: pointer; }
+#scrMore .btn { margin-top: 6px; padding-left: 8px; padding-right: 8px; }
 .cam-tools { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
 #seat { padding: 3px 6px; font-size: 12px; background: rgba(17, 20, 24, .85); max-width: 128px; }
 .btn.small { padding: 3px 9px; font-size: 12px; background: rgba(17, 20, 24, .85); }

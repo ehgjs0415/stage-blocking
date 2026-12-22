@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=21">
+<link rel="stylesheet" href="style.css?v=22">
 </head>
 <body>
 <div id="app">
@@ -61,6 +61,15 @@
           <label>길이(초)<input id="fDur" type="number" step="0.1" min="0.2"></label>
           <label>앞 대형에서 이동 시간(초)<input id="fTrans" type="number" step="0.1" min="0"></label>
           <label>메모<textarea id="fNote" rows="3" maxlength="300" placeholder="이 대형에서 할 동작, 주의할 점"></textarea></label>
+          <h4>스크린 사진</h4>
+          <div class="scr-grid" id="scrGrid"></div>
+          <button class="btn block" id="btnAddPic">사진 넣기</button>
+          <input type="file" id="filePic" accept="image/*" multiple hidden>
+          <div id="scrMore" hidden>
+            <button class="btn block" id="btnScrAll">모든 대형에 이 사진 띄우기</button>
+            <label class="check"><input id="sScrFill" type="checkbox"> 스크린에 꽉 채우기 (가장자리가 잘릴 수 있음)</label>
+          </div>
+          <p class="hint">무대 뒤 스크린에 띄웁니다. 대형마다 다른 사진을 고를 수 있고, 3D와 3D 영상에서 보입니다.</p>
           <div class="row wrap">
             <button class="btn primary" id="btnAddFormation">뒤에 대형 추가</button>
             <button class="btn" id="btnDupFormation">복제</button>
@@ -270,15 +279,16 @@
       <li><b>고스트</b>를 켜면 이전·다음 대형의 자리가 흐린 동그라미로 보입니다(점선 = 이전, 채운 것 = 다음). 다음 자리를 보면서 지금 대형을 잡을 때 씁니다. 단축키 G.</li>
       <li>무대 오른쪽 위 <b>3D</b>를 누르면 입체로 봅니다. 댄서나 소품을 끌면 옮겨지고, 빈 곳을 끌면 화면이 돌아갑니다. 휠이나 두 손가락으로 확대하고, 빈 곳을 두 번 누르면 정면으로 돌아옵니다. <b>여러 명</b>을 누르거나 Shift를 누른 채 빈 곳을 끌면 네모로 댄서와 소품을 함께 고릅니다. 단축키 3.</li>
       <li>3D에서 <b>객석 시점</b>을 고르면 그 자리에 앉은 관객의 눈높이로 봅니다. 앞사람에게 많이 가려진 댄서의 이름이 아래에 나옵니다. 이때는 끌면 둘러보기만 되고, <b>정면</b>을 누르면 다시 고칠 수 있습니다.</li>
+      <li><b>대형</b> 탭의 <b>스크린 사진</b>에 사진을 넣으면 3D의 무대 스크린에 나옵니다. 대형마다 다른 사진을 고르면 재생할 때 서서히 바뀝니다.</li>
       <li><b>무대</b> 탭에서 사각형과 <b>T자형</b> 무대를 고릅니다. T자형은 객석 쪽으로 나온 부분의 폭과 길이를 바꿀 수 있습니다.</li>
       <li>아래 도구는 고른 사람들에게만 적용됩니다. 아무도 안 고르면 전원에게 적용됩니다.</li>
       <li><b>🎬 영상</b>은 무대·음악·코멘트를 함께 녹화해 MP4(브라우저에 따라 WebM) 파일로 저장합니다. 녹화는 작품 길이만큼 걸리니, 그동안 이 탭을 띄워 두세요.</li>
       <li>단축키: Space 재생, Ctrl+Z / Ctrl+Y 되돌리기, 방향키로 조금씩 이동, Ctrl+A 전원 선택, Esc 선택 해제.</li>
-      <li>작업은 이 브라우저에 자동 저장됩니다. 다른 기기로 옮길 때는 <b>내보내기</b> 파일을 쓰세요. 넣은 음악도 파일 안에 함께 담깁니다.</li>
+      <li>작업은 이 브라우저에 자동 저장됩니다. 다른 기기로 옮길 때는 <b>내보내기</b> 파일을 쓰세요. 넣은 음악과 사진도 파일 안에 함께 담깁니다.</li>
     </ul>
     <form method="dialog"><button class="btn primary">닫기</button></form>
   </dialog>
 </div>
-<script src="app.js?v=37"></script>
+<script src="app.js?v=38"></script>
 </body>
 </html>

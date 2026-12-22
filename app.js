@@ -39,10 +39,11 @@
     const pos = (xy) => Object.fromEntries(dancers.map((d, i) => [d.id, { x: xy[i][0], y: xy[i][1] }]));
     return {
       name: '새 작품',
-      stage: { width: 10, depth: 7, side: 1.5, grid: 1, snap: true, names: true, dot: 0.5, shape: 'rect', extW: 3, extL: 4, cut: 0, high: 1, truss: false, rig: 'school', wedge: true, lit: false },
+      stage: { width: 10, depth: 7, side: 1.5, grid: 1, snap: true, names: true, dot: 0.5, shape: 'rect', extW: 3, extL: 4, cut: 0, high: 1, truss: false, rig: 'school', wedge: true, lit: false, scrFill: false },
       dancers,
       props: [],
       lights: [],
+      images: [],
       comments: [],
       formations: [
         { id: uid(), name: '대형 1', start: 0, dur: 4, note: '', positions: pos([[-2, 0], [0, 0], [2, 0]]), propPos: {} },
@@ -63,6 +64,8 @@
     if (!['festival', 'hall'].includes(stage.rig)) stage.rig = 'school';
     stage.wedge = stage.wedge !== false;
     stage.lit = !!stage.lit;
+    stage.scrFill = !!stage.scrFill;
+    const images = (Array.isArray(p.images) ? p.images : []).filter((m) => m && m.id).map((m) => ({ id: String(m.id), name: String(m.name || '사진') }));
     // 철골 설정이 생기기 전에 만든 T자 작품은 켠 것으로 봄
     stage.truss = p.stage && p.stage.truss !== undefined ? !!p.stage.truss : stage.shape === 't';
     const dancers = Array.isArray(p.dancers)
@@ -75,6 +78,7 @@
         start: Math.max(0, Number(f.start) || 0),
         dur: Math.max(0.2, Number(f.dur) || 4),
         note: String(f.note || ''),
+        screen: images.some((m) => m.id === f.screen) ? f.screen : '',
         positions: typeof f.positions === 'object' && f.positions ? f.positions : {},
         propPos: typeof f.propPos === 'object' && f.propPos ? f.propPos : {},
         lights: Object.fromEntries(Object.entries(f.lights && typeof f.lights === 'object' ? f.lights : {}).filter(([, l]) => l).map(([id, l]) => [id, cleanLight(l)])),
@@ -103,7 +107,7 @@
     const lights = Array.isArray(p.lights)
       ? p.lights.filter((l) => l && l.id).map((l) => ({ id: String(l.id), name: String(l.name || '핀 조명'), from: LIGHT_FROM[l.from] ? l.from : 'top' }))
       : [];
-    return { name: String(p.name || '새 작품'), stage, dancers, props, lights, comments, formations };
+    return { name: String(p.name || '새 작품'), stage, dancers, props, lights, images, comments, formations };
   }
 
   function loadProject() {
@@ -806,7 +810,102 @@
   }
 
   /** near=false: 무대 너머에 있는 것(먼저 그림), near=true: 카메라와 무대 사이에 있는 것(맨 나중에 그림) */
-  function drawTruss(ctx, P, near) {
+  /* ---------- 스크린 사진 ---------- */
+  const pics = new Map(); // 사진 id → { cv: 그릴 캔버스, blob, thumb }
+  /** 스크린의 자리. 구조물이 없는 무대는 사진을 넣었을 때만 뒷벽에 걸어 둠 */
+  function screenRect() {
+    const st = project.stage, dk = deck();
+    if (st.truss) {
+      const q = trussModel().panels.find((v) => v.kind === 'screen');
+      if (!q) return null;
+      const at = (n) => q.pts.map((v) => v[n]);
+      return { x0: Math.min(...at(0)), x1: Math.max(...at(0)), y: Math.min(...at(1)), z0: Math.min(...at(2)), z1: Math.max(...at(2)) };
+    }
+    if (!fs().some((f) => f.screen)) return null;
+    const half = Math.min(2.25, (dk.hw - dk.cut) * 0.8);
+    return { x0: -half, x1: half, y: dk.hd - 0.02, z0: 0.5, z1: 0.5 + (half * 2 * 9) / 16 };
+  }
+  const flat = document.createElement('canvas'); // 스크린에 비칠 그림을 평평하게 그려 두는 곳
+  let flatKey = '';
+  /** 지금 스크린에 비칠 그림(없으면 null). 대형 사이에서는 서서히 바뀜 */
+  function screenImage(fr, ratio, size) {
+    const list = fs();
+    if (fr.mode === 'none') return null;
+    const two = fr.mode === 't';
+    const a = pics.get(list[two ? fr.from : fr.i].screen), b = pics.get(list[two ? fr.to : fr.i].screen);
+    if (!a && !b) return null;
+    const k = two && a !== b ? Math.round(fr.k * 60) / 60 : 1;
+    const key = [a && a.id, b && b.id, k, size, ratio.toFixed(3), project.stage.scrFill].join('|');
+    if (key === flatKey) return flat;
+    flatKey = key;
+    flat.width = size;
+    flat.height = Math.round(size / ratio);
+    const c = flat.getContext('2d');
+    c.imageSmoothingQuality = 'high';
+    c.fillStyle = '#05070a';
+    c.fillRect(0, 0, flat.width, flat.height);
+    const put = (pic, alpha) => {
+      if (!pic || alpha <= 0) return;
+      const pw = pic.cv.width, ph = pic.cv.height;
+      const s = Math[project.stage.scrFill ? 'max' : 'min'](flat.width / pw, flat.height / ph);
+      c.globalAlpha = alpha;
+      c.drawImage(pic.cv, (flat.width - pw * s) / 2, (flat.height - ph * s) / 2, pw * s, ph * s);
+    };
+    c.globalCompositeOperation = 'lighter';
+    if (k < 1) put(a, 1 - k);
+    put(b, k);
+    c.globalCompositeOperation = 'source-over';
+    return flat;
+  }
+  /** 비스듬히 보이는 스크린에 그림을 붙임. 작은 칸으로 나누면 원근이 맞음 */
+  function drawScreen(ctx, P, fr) {
+    const q = screenRect();
+    if (!q || P.eye.y >= q.y) return;
+    const wm = q.x1 - q.x0, hm = q.z1 - q.z0;
+    const corner = [P(q.x0, q.y, q.z0), P(q.x1, q.y, q.z0), P(q.x1, q.y, q.z1), P(q.x0, q.y, q.z1)];
+    if (corner.some((p) => p.z < 0.3)) return;
+    // 보이는 크기에 가깝게 미리 줄여 두어야 작게 보일 때 선이 끊기지 않음
+    const seen = Math.max(Math.hypot(corner[1].x - corner[0].x, corner[1].y - corner[0].y), Math.hypot(corner[2].x - corner[3].x, corner[2].y - corner[3].y)) * ctx.getTransform().a;
+    const img = screenImage(fr, wm / hm, [160, 240, 360, 540, 800].find((n) => n >= seen) || 1200);
+    if (!img && project.stage.truss) return; // 원래 스크린을 그대로 둠
+    ctx.save();
+    poly(ctx, corner);
+    ctx.fillStyle = '#05070a';
+    ctx.fill();
+    ctx.strokeStyle = '#7f95a8';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    if (img) {
+      ctx.clip();
+      const N = 10, M = 6, du = img.width / N, dv = img.height / M;
+      const at = (i, j) => P(q.x0 + (wm * i) / N, q.y, q.z1 - (hm * j) / M);
+      const tri = (pts, a, c, e, i, j) => {
+        const mx = (pts[0].x + pts[1].x + pts[2].x) / 3, my = (pts[0].y + pts[1].y + pts[2].y) / 3;
+        ctx.save();
+        poly(ctx, pts.map((p) => { // 칸 사이에 틈이 안 보이게 조금 넓힘
+          const d = Math.hypot(p.x - mx, p.y - my) || 1;
+          return { x: p.x + ((p.x - mx) / d) * 0.8, y: p.y + ((p.y - my) / d) * 0.8 };
+        }));
+        ctx.clip();
+        ctx.transform(a.x, a.y, c.x, c.y, e.x, e.y);
+        const u = Math.max(0, i * du - 4), v = Math.max(0, j * dv - 4);
+        const uw = Math.min(img.width - u, du + 8), vh = Math.min(img.height - v, dv + 8);
+        ctx.drawImage(img, u, v, uw, vh, u, v, uw, vh);
+        ctx.restore();
+      };
+      const per = (p, r, n) => ({ x: (p.x - r.x) / n, y: (p.y - r.y) / n });
+      for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) {
+        const p0 = at(i, j), p1 = at(i + 1, j), p2 = at(i, j + 1), p3 = at(i + 1, j + 1);
+        const org = (p, a, c, u, v) => ({ x: p.x - u * a.x - v * c.x, y: p.y - u * a.y - v * c.y });
+        const a1 = per(p1, p0, du), c1 = per(p2, p0, dv), a2 = per(p3, p2, du), c2 = per(p3, p1, dv);
+        tri([p0, p1, p2], a1, c1, org(p0, a1, c1, i * du, j * dv), i, j);
+        tri([p1, p3, p2], a2, c2, org(p3, a2, c2, (i + 1) * du, (j + 1) * dv), i, j);
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawTruss(ctx, P, near, fr) {
     const dk = deck(), m = trussModel(), e = P.eye;
     const isNear = {
       back: e.y > dk.hd, left: e.x < -dk.hw, right: e.x > dk.hw, front: e.y < -dk.hd - dk.ext,
@@ -845,6 +944,7 @@
         ctx.strokeStyle = q.kind === 'screen' ? '#7f95a8' : '#5b6877';
         ctx.lineWidth = q.kind === 'screen' ? 1.5 : 1;
         ctx.stroke();
+        if (q.kind === 'screen' && !near && fr) drawScreen(ctx, P, fr);
       }
     };
     const fillBoxes = () => {
@@ -968,7 +1068,7 @@
     return [...half(a), ...half(a.slice().reverse())];
   }
   /** 3D: 어둡게 한 뒤 바닥의 빛과 빛줄기를 더함 */
-  function drawLight3D(ctx, w, h, P, L, edge) {
+  function drawLight3D(ctx, w, h, P, L, edge, fr) {
     const dk = deck();
     const ring = (s, k) => {
       const out = [];
@@ -978,6 +1078,7 @@
     ctx.save();
     ctx.fillStyle = `rgba(4, 6, 9, ${L.dim})`;
     ctx.fillRect(0, 0, w, h);
+    if (fs().some((f) => f.screen)) drawScreen(ctx, P, fr); // 스크린은 스스로 빛나서 어두워지지 않음
     ctx.globalCompositeOperation = 'lighter';
     ctx.fillStyle = rgba(L.wash.rgb, 0.05 * L.wash.level);
     ctx.fillRect(0, 0, w, h);
@@ -1034,13 +1135,14 @@
     const wallH = 3.2;
     const wx = dk.T ? W / 2 - dk.cut : W / 2 + SD;
     const bw = [P(-wx, D / 2, 0), P(wx, D / 2, 0), P(wx, D / 2, wallH), P(-wx, D / 2, wallH)];
-    if (st.truss) drawTruss(ctx, P, false);
+    const fr = frameAt(t);
+    if (st.truss) drawTruss(ctx, P, false, fr);
     poly(ctx, bw);
     const wg = ctx.createLinearGradient(0, bw[2].y, 0, bw[0].y);
     wg.addColorStop(0, 'rgba(30, 36, 44, .25)');
     wg.addColorStop(1, 'rgba(30, 36, 44, .9)');
     ctx.fillStyle = wg;
-    if (!st.truss) ctx.fill();
+    if (!st.truss) { ctx.fill(); drawScreen(ctx, P, fr); }
 
     // 바닥
     const floor = (x0, x1) => [P(x0, -F, 0), P(x1, -F, 0), P(x1, D / 2, 0), P(x0, D / 2, 0)];
@@ -1114,7 +1216,6 @@
     if (la.z > 0.1 && !o.cam.seat) ctx.fillText('객석 (청중)', la.x, la.y);
     if (!st.truss && !o.cam.seat) ctx.fillText('무대 뒤', lb.x, lb.y);
 
-    const fr = frameAt(t);
     const bodyR = clamp(st.dot / 2, 0.15, 0.4);
     const floorCircle = (x, y, rad, n = 24) => {
       const pts = [];
@@ -1123,7 +1224,7 @@
     };
 
     const Lt = lighting(fr, o.live && !S.playing);
-    if (Lt) drawLight3D(ctx, w, h, P, Lt, edge);
+    if (Lt) drawLight3D(ctx, w, h, P, Lt, edge, fr);
     const tone = (hex, p) => (Lt ? Lt.tint(hex, p) : hex);
 
     // 동선(바닥에 그림)
@@ -2743,6 +2844,7 @@
       note: '',
       positions: Object.fromEntries(project.dancers.map((d) => [d.id, { ...posOf(baseI, d.id) }])),
       propPos: Object.fromEntries(project.props.map((o) => [o.id, { ...propPosOf(baseI, o.id) }])),
+      screen: base.screen || '',
       wash: { ...washOf(baseI) },
       lights: Object.fromEntries(project.lights.map((o) => [o.id, { ...lightOf(baseI, o.id) }])),
     };
@@ -2782,6 +2884,7 @@
     set('#fTrans', i > 0 ? round1(f.start - fEnd(fs()[i - 1])) : round1(f.start));
     set('#fNote', f.note || '');
     $('#btnDelFormation').disabled = fs().length <= 1;
+    renderScreens();
   }
   function bindInspector() {
     const cur = () => fs()[selFormation()];
@@ -2924,6 +3027,125 @@
   const idbGet = (k) => idbDo('readonly', (s) => s.get(k));
   const idbPut = (k, v) => idbDo('readwrite', (s) => s.put(v, k));
   const idbDel = (k) => idbDo('readwrite', (s) => s.delete(k));
+
+  /* ---------- 스크린 사진 넣기 ---------- */
+  const PIC_MAX = 1280;
+  /** 사진 파일을 읽어 pics 에 넣음. shrink 면 줄여서 다시 저장할 blob 을 만듦 */
+  async function readPic(id, blob, shrink) {
+    const url = URL.createObjectURL(blob);
+    try {
+      const im = new Image();
+      await new Promise((res, rej) => { im.onload = res; im.onerror = () => rej(new Error('그림을 읽지 못함')); im.src = url; });
+      if (!im.naturalWidth) throw new Error('크기가 없는 그림');
+      const s = Math.min(1, PIC_MAX / Math.max(im.naturalWidth, im.naturalHeight));
+      const cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(im.naturalWidth * s));
+      cv.height = Math.max(1, Math.round(im.naturalHeight * s));
+      const c = cv.getContext('2d');
+      c.fillStyle = '#05070a';
+      c.fillRect(0, 0, cv.width, cv.height);
+      c.drawImage(im, 0, 0, cv.width, cv.height);
+      const small = document.createElement('canvas');
+      small.width = 160; small.height = 90;
+      const k = Math.max(160 / cv.width, 90 / cv.height);
+      small.getContext('2d').drawImage(cv, 80 - (cv.width * k) / 2, 45 - (cv.height * k) / 2, cv.width * k, cv.height * k);
+      const out = shrink ? await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.86)) : blob;
+      pics.set(id, { id, cv, blob: out || blob, thumb: small.toDataURL('image/jpeg', 0.7) });
+      flatKey = '';
+      return out || blob;
+    } finally { URL.revokeObjectURL(url); }
+  }
+  async function keepPic(id, blob) {
+    try { await idbPut('img:' + id, blob); return true; } catch (e) { console.warn(e); return false; }
+  }
+  async function addPics(files) {
+    const f = fs()[selFormation()];
+    let first = '', bad = 0, kept = true;
+    for (const file of files) {
+      const id = uid();
+      try {
+        const blob = await readPic(id, file, true);
+        kept = (await keepPic(id, blob)) && kept;
+        project.images.push({ id, name: String(file.name || '사진').slice(0, 60) });
+        first = first || id;
+      } catch (e) { console.warn(e); bad++; }
+    }
+    if (!first) { toast('이 사진은 읽을 수 없습니다. JPG나 PNG로 바꿔서 넣어 주세요'); return; }
+    if (f && fs().includes(f)) f.screen = first;
+    commit();
+    if (!kept) toast('사진을 넣었지만 저장 공간이 모자라 새로고침하면 사라집니다');
+    else if (bad) toast(`${bad}장은 읽지 못했습니다`);
+    else toast(S.view3d ? '스크린에 띄웠습니다' : '스크린에 띄웠습니다. 3D를 누르면 보입니다');
+  }
+  /** 저장해 둔 사진을 불러오고, 이제 안 쓰는 사진은 지움 */
+  async function loadPics(clean) {
+    for (const m of project.images) {
+      if (pics.has(m.id)) continue;
+      try {
+        const blob = await idbGet('img:' + m.id);
+        if (blob) await readPic(m.id, blob, false);
+      } catch (e) { console.warn(e); }
+    }
+    if (clean) {
+      try {
+        const keys = await idbDo('readonly', (s) => s.getAllKeys());
+        for (const k of keys) if (String(k).startsWith('img:') && !project.images.some((m) => 'img:' + m.id === k)) await idbDel(k);
+      } catch (e) { /* 무시 */ }
+    }
+    renderScreens();
+    drawAll();
+  }
+  let scrKey = '';
+  function renderScreens() {
+    const f = fs()[selFormation()];
+    const cur = (f && f.screen) || '';
+    const key = JSON.stringify([f && f.id, cur, project.images, project.images.map((m) => pics.has(m.id)), project.stage.scrFill]);
+    if (key === scrKey) return;
+    scrKey = key;
+    const box = $('#scrGrid');
+    box.innerHTML = '';
+    const tile = (id, label, pic) => {
+      const d = document.createElement('div');
+      d.className = 'scr-tile' + (id === cur ? ' on' : '');
+      const b = document.createElement('button');
+      b.className = 'pick';
+      b.title = label;
+      b.setAttribute('aria-pressed', id === cur);
+      if (pic) { b.style.backgroundImage = `url(${pic.thumb})`; b.setAttribute('aria-label', label); } else b.textContent = id ? '사진 없음' : label;
+      b.addEventListener('click', () => { if (!f) return; f.screen = id; commit(); });
+      d.appendChild(b);
+      if (id) {
+        const x = document.createElement('button');
+        x.className = 'x';
+        x.textContent = '✕';
+        x.setAttribute('aria-label', `${label} 지우기`);
+        x.addEventListener('click', () => {
+          project.images = project.images.filter((m) => m.id !== id);
+          for (const g of fs()) if (g.screen === id) g.screen = '';
+          commit();
+          toast('사진을 지웠습니다 (되돌리기로 살릴 수 있습니다)');
+        });
+        d.appendChild(x);
+      }
+      box.appendChild(d);
+    };
+    if (project.images.length) tile('', '안 띄움', null);
+    for (const m of project.images) tile(m.id, m.name, pics.get(m.id));
+    $('#scrMore').hidden = !project.images.length;
+    $('#sScrFill').checked = !!project.stage.scrFill;
+  }
+  function bindScreens() {
+    $('#btnAddPic').addEventListener('click', () => $('#filePic').click());
+    $('#filePic').addEventListener('change', (e) => { const files = [...e.target.files]; e.target.value = ''; if (files.length) addPics(files); });
+    $('#sScrFill').addEventListener('change', (e) => { project.stage.scrFill = e.target.checked; commit(); });
+    $('#btnScrAll').addEventListener('click', () => {
+      const f = fs()[selFormation()];
+      if (!f) return;
+      for (const g of fs()) g.screen = f.screen || '';
+      commit();
+      toast(f.screen ? '모든 대형에 이 사진을 띄웁니다' : '모든 대형에서 사진을 뺐습니다');
+    });
+  }
 
   async function loadMusic(blob, name, persist) {
     const btn = $('#btnMusic');
@@ -3269,6 +3491,11 @@
         toast('음악을 담지 못해 작품만 내보냅니다');
       }
     }
+    const used = project.images.filter((m) => pics.has(m.id));
+    if (used.length) {
+      out.images = {};
+      for (const m of used) out.images[m.id] = await blobToDataUrl(pics.get(m.id).blob);
+    }
     const data = JSON.stringify(out);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
@@ -3277,7 +3504,7 @@
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
     const mb = (data.length / 1048576).toFixed(1);
-    toast(out.music ? `작품과 음악을 내보냈습니다 (${mb}MB)` : '작품을 내보냈습니다 (음악 없음)');
+    toast(`작품${out.music ? '과 음악' : ''}${used.length ? `${out.music ? ',' : '과'} 사진 ${used.length}장` : ''}을 내보냈습니다 (${mb}MB${out.music ? '' : ', 음악 없음'})`);
   }
   async function importProject(file) {
     let obj;
@@ -3289,7 +3516,17 @@
       toast('작품 파일을 읽지 못했습니다');
       return;
     }
+    for (const pic of project.images) {
+      const data = obj.images && obj.images[pic.id];
+      if (typeof data !== 'string' || !data.startsWith('data:image/')) continue;
+      try {
+        const blob = await (await fetch(data)).blob();
+        await readPic(pic.id, blob, false);
+        await keepPic(pic.id, blob);
+      } catch (e) { console.warn(e); }
+    }
     afterNewProject();
+    loadPics(false);
     const m = obj.music;
     if (m && typeof m.data === 'string' && m.data.startsWith('data:')) {
       try {
@@ -3482,6 +3719,7 @@
 
     bindInspector();
     bindLights();
+    bindScreens();
     bindStageForm();
 
     window.addEventListener('keydown', (e) => {
@@ -3546,6 +3784,9 @@
     });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
     checkVersion();
+    let stored = false; // 저장된 작품을 제대로 읽었을 때만 안 쓰는 사진을 정리
+    try { stored = !!JSON.parse(localStorage.getItem(STORE_KEY)).formations; } catch (e) { /* 무시 */ }
+    loadPics(stored);
     idbGet('music').then((m) => { if (m && m.blob) loadMusic(m.blob, m.name || '음악', false); }).catch(() => {});
   }
   start();
