@@ -27,7 +27,7 @@
     const pos = (xy) => Object.fromEntries(dancers.map((d, i) => [d.id, { x: xy[i][0], y: xy[i][1] }]));
     return {
       name: '새 작품',
-      stage: { width: 10, depth: 7, side: 1.5, grid: 1, snap: true, names: true, dot: 0.5, shape: 'rect', extW: 3, extL: 4, cut: 0, high: 1 },
+      stage: { width: 10, depth: 7, side: 1.5, grid: 1, snap: true, names: true, dot: 0.5, shape: 'rect', extW: 3, extL: 4, cut: 0, high: 1, truss: false },
       dancers,
       props: [],
       comments: [],
@@ -47,6 +47,8 @@
       stage[k] = Number(stage[k]);
     }
     if (stage.shape !== 't') stage.shape = 'rect';
+    // 철골 설정이 생기기 전에 만든 T자 작품은 켠 것으로 봄
+    stage.truss = p.stage && p.stage.truss !== undefined ? !!p.stage.truss : stage.shape === 't';
     const dancers = Array.isArray(p.dancers)
       ? p.dancers.filter((d) => d && d.id).map((d) => ({ id: String(d.id), name: String(d.name || '댄서'), color: String(d.color || PALETTE[0]) }))
       : [];
@@ -282,7 +284,7 @@
   }
   /* ---------- 무대 모양 ---------- */
   /** 도면(2026-12-22)의 학교 야외 무대. 돌출 길이는 도면 원근으로 계산한 값 */
-  const SCHOOL_T = { shape: 't', width: 16.38, depth: 8.19, extW: 3.64, extL: 11.83, cut: 1.82, high: 1.8 };
+  const SCHOOL_T = { shape: 't', width: 16.38, depth: 8.19, extW: 3.64, extL: 11.83, cut: 1.82, high: 1.8, truss: true };
   /** 지금 무대의 치수. ext: 객석 쪽으로 나온 길이, cut: 뒤쪽 모서리를 비스듬히 자른 길이 */
   function deck() {
     const st = project.stage;
@@ -479,6 +481,13 @@
       const q = raw(c.x, c.y, Z);
       x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
     }
+    if (st.truss) { // 뒤쪽 철골 꼭대기까지 보이게
+      const m = trussModel();
+      for (const X of [-m.inX, m.inX]) {
+        const q = raw(X, m.backY, m.top + 0.3);
+        x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
+      }
+    }
     const pad = 36;
     const foc = Math.min((w - 2 * pad) / (x1 - x0), (h - 2 * pad) / (y1 - y0)) * (cam.zoom || 1);
     const ox = w / 2 - foc * (x0 + x1) / 2, oy = h / 2 + foc * (y0 + y1) / 2;
@@ -492,6 +501,130 @@
     pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
     ctx.closePath();
   }
+  /* ---------- 철골·스크린(도면에서 읽은 배치) ---------- */
+  const BAY = 2.07; // 비계 한 칸
+  let trussCache = { key: '', data: null };
+  /** 선은 { a, b, side }, 판은 { pts, side }. side: 무대의 어느 쪽에 있는지(back|left|right|front) */
+  function trussModel() {
+    const dk = deck();
+    const key = JSON.stringify(dk);
+    if (trussCache.key === key) return trussCache.data;
+    const lines = [], panels = [], seen = new Set();
+    const level = (n) => 0.25 - dk.high + BAY * n;
+    const add = (side, a, b) => {
+      const id = [a, b].map((q) => q.map((v) => v.toFixed(2)).join()).sort().join('|');
+      if (!seen.has(id)) { seen.add(id); lines.push({ side, a, b }); }
+    };
+    /** 네모 칸 하나를 n0 층부터 n1 층까지. faces: 대각선을 넣을 면 */
+    const bay = (side, x0, x1, y0, y1, n0, n1, faces) => {
+      const c = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+      for (const [x, y] of c) add(side, [x, y, n0 ? level(n0) : -dk.high], [x, y, level(n1) + 0.25]);
+      for (let n = n0; n <= n1; n++) {
+        for (let i = 0; i < 4; i++) {
+          const p = c[i], q = c[(i + 1) % 4];
+          add(side, [...p, level(n)], [...q, level(n)]);
+          if (n < n1 && faces.includes(i)) add(side, n % 2 ? [...p, level(n)] : [...q, level(n)], n % 2 ? [...q, level(n + 1)] : [...p, level(n + 1)]);
+        }
+      }
+    };
+    const inX = dk.hw + 0.75;       // 옆 철골의 안쪽 면
+    const backY = dk.hd + 0.11;     // 뒤 철골의 앞면
+    const stepY = backY - dk.cut;   // 모서리 쪽은 잘린 만큼 앞으로
+    const posts = [0.54];
+    while (posts[posts.length - 1] + BAY <= inX - 0.8) posts.push(posts[posts.length - 1] + BAY);
+    const last = posts[posts.length - 1];
+    // 뒤: 가운데는 한 층 더 높음
+    bay('back', -0.54, 0.54, backY, backY + BAY, 0, 5, []);
+    for (let i = 1; i < posts.length; i++) {
+      const top = i === posts.length - 1 && i > 1 ? 4 : 5;
+      bay('back', posts[i - 1], posts[i], backY, backY + BAY, 0, top, [0]);
+      bay('back', -posts[i], -posts[i - 1], backY, backY + BAY, 0, top, [0]);
+    }
+    if (inX - last > 0.4) for (const k of [-1, 1]) {
+      bay('back', Math.min(k * last, k * inX), Math.max(k * last, k * inX), stepY, stepY + BAY, 0, 4, [0]);
+    }
+    // 양옆: 무대 앞쪽으로 이어지고 맨 앞 칸은 한 층 더 높은 탑
+    const count = Math.max(1, Math.ceil((dk.hd * 2 - dk.cut + 1) / BAY));
+    for (const k of [-1, 1]) {
+      const side = k < 0 ? 'left' : 'right';
+      const x0 = Math.min(k * inX, k * (inX + BAY)), x1 = Math.max(k * inX, k * (inX + BAY));
+      for (let i = 0; i < count; i++) {
+        const y1 = stepY - i * BAY, y0 = y1 - BAY;
+        bay(side, x0, x1, y0, y1, 0, i === count - 1 ? 5 : 4, i === count - 1 ? [0, 1, 3] : [1, 3]);
+        if (i === count - 1) { // 탑 꼭대기의 트러스
+          const c = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], hi = level(5), lo = hi - 0.55;
+          c.forEach((p, j) => {
+            const q = c[(j + 1) % 4], at = (f) => [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f];
+            add(side, [...p, lo], [...q, lo]);
+            for (let m = 0; m < 6; m++) add(side, [...at(m / 6), m % 2 ? hi : lo], [...at((m + 1) / 6), m % 2 ? lo : hi]);
+          });
+        }
+      }
+    }
+    // 객석 쪽에 따로 서 있는 탑 두 개(T자 무대)
+    if (dk.T) {
+      const ty = -dk.hd - dk.ext - 2.57, tx0 = inX - 1.55;
+      bay('front', tx0, tx0 + BAY, ty - BAY, ty, 0, 2, [0, 1, 2, 3]);
+      bay('front', -tx0 - BAY, -tx0, ty - BAY, ty, 0, 2, [0, 1, 2, 3]);
+    }
+    // 스크린과 옆 판
+    const panel = (kind, x0, x1, y, z0, z1) => panels.push({ kind, side: 'back', pts: [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]] });
+    const g = -dk.high, sw = Math.min(2.55, last);
+    panel('screen', -sw, sw, backY - 0.06, g + 3.35, g + 3.35 + sw * 2);
+    for (const k of [-1, 1]) for (const z of [g + 5.15, g + 7.2]) {
+      if (last > sw + 1.5) panel('board', Math.min(k * last, k * (sw + 1.1)), Math.max(k * last, k * (sw + 1.1)), backY - 0.06, z, z + 1.27);
+      if (inX - last > 1) panel('board', Math.min(k * last, k * inX), Math.max(k * last, k * inX), stepY - 0.06, z, z + 1.27);
+    }
+    trussCache = { key, data: { lines, panels, top: level(5), backY, inX } };
+    return trussCache.data;
+  }
+
+  /** near=false: 무대 너머에 있는 것(먼저 그림), near=true: 카메라와 무대 사이에 있는 것(맨 나중에 그림) */
+  function drawTruss(ctx, P, near) {
+    const dk = deck(), m = trussModel(), e = P.eye;
+    const isNear = {
+      back: e.y > dk.hd, left: e.x < -dk.hw, right: e.x > dk.hw, front: e.y < -dk.hd - dk.ext,
+    };
+    const pick = (q) => isNear[q.side] === near;
+    const strokeLines = () => {
+      // 굵기별로 묶어서 한 번에 그림
+      const groups = new Map();
+      for (const l of m.lines) {
+        if (!pick(l)) continue;
+        const a = P(...l.a), b = P(...l.b);
+        if (a.z < 0.5 || b.z < 0.5) continue;
+        const wd = clamp(Math.round(P.size(0.06, (a.z + b.z) / 2) * 2) / 2, 0.5, 4);
+        if (!groups.has(wd)) groups.set(wd, new Path2D());
+        const g = groups.get(wd);
+        g.moveTo(a.x, a.y); g.lineTo(b.x, b.y);
+      }
+      ctx.strokeStyle = near ? 'rgba(125, 138, 155, .45)' : '#4d5866';
+      for (const [wd, g] of groups) { ctx.lineWidth = wd; ctx.stroke(g); }
+    };
+    const fillPanels = () => {
+      for (const q of m.panels) {
+        if (!pick(q)) continue;
+        const pts = q.pts.map((v) => P(...v));
+        poly(ctx, pts);
+        if (near) ctx.fillStyle = 'rgba(43, 51, 62, .55)'; // 뒤에서 볼 때는 비쳐 보이게
+        else if (q.kind === 'screen') {
+          const g = ctx.createLinearGradient(0, pts[2].y, 0, pts[0].y);
+          g.addColorStop(0, '#31485a');
+          g.addColorStop(1, '#22333f');
+          ctx.fillStyle = g;
+        } else ctx.fillStyle = '#29333e';
+        ctx.fill();
+        ctx.strokeStyle = q.kind === 'screen' ? '#7f95a8' : '#5b6877';
+        ctx.lineWidth = q.kind === 'screen' ? 1.5 : 1;
+        ctx.stroke();
+      }
+    };
+    ctx.save();
+    ctx.lineCap = 'round';
+    if (near) { fillPanels(); strokeLines(); } else { strokeLines(); fillPanels(); }
+    ctx.restore();
+  }
+
   function draw3D(ctx, w, h, t, o) {
     const st = project.stage;
     const W = st.width, D = st.depth, SD = st.side;
@@ -508,12 +641,13 @@
     const wallH = 3.2;
     const wx = dk.T ? W / 2 - dk.cut : W / 2 + SD;
     const bw = [P(-wx, D / 2, 0), P(wx, D / 2, 0), P(wx, D / 2, wallH), P(-wx, D / 2, wallH)];
+    if (st.truss) drawTruss(ctx, P, false);
     poly(ctx, bw);
     const wg = ctx.createLinearGradient(0, bw[2].y, 0, bw[0].y);
     wg.addColorStop(0, 'rgba(30, 36, 44, .25)');
     wg.addColorStop(1, 'rgba(30, 36, 44, .9)');
     ctx.fillStyle = wg;
-    ctx.fill();
+    if (!st.truss) ctx.fill();
 
     // 바닥
     const floor = (x0, x1) => [P(x0, -F, 0), P(x1, -F, 0), P(x1, D / 2, 0), P(x0, D / 2, 0)];
@@ -579,7 +713,7 @@
     ctx.textBaseline = 'middle';
     const la = P(0, -F - 0.7, -dk.high), lb = P(0, D / 2, wallH + 0.3);
     if (la.z > 0.1) ctx.fillText('객석 (청중)', la.x, la.y);
-    ctx.fillText('무대 뒤', lb.x, lb.y);
+    if (!st.truss) ctx.fillText('무대 뒤', lb.x, lb.y);
 
     const fr = frameAt(t);
     const bodyR = clamp(st.dot / 2, 0.15, 0.4);
@@ -634,6 +768,7 @@
       items.push({ z: P(p.x, p.y, 0.8).z, draw: () => drawFigure(d, p, 1, null) });
     }
     items.sort((a, b) => b.z - a.z).forEach((it) => it.draw());
+    if (st.truss) drawTruss(ctx, P, true);
 
     function drawFigure(d, p, alpha, ghostKind) {
       ctx.save();
@@ -1976,6 +2111,7 @@
     $('#tFields').hidden = st.shape !== 't';
     set('#sGrid', st.grid);
     set('#sDotSize', st.dot);
+    $('#sTruss').checked = !!st.truss;
     $('#sSnap').checked = !!st.snap;
     $('#sNames').checked = !!st.names;
   }
@@ -2012,6 +2148,7 @@
     num('#sGrid', 'grid', 0.25, 5);
     $('#sDotSize').addEventListener('input', (e) => { project.stage.dot = Number(e.target.value); drawStage(); });
     $('#sDotSize').addEventListener('change', () => commit());
+    $('#sTruss').addEventListener('change', (e) => { project.stage.truss = e.target.checked; commit(); });
     $('#sSnap').addEventListener('change', (e) => { project.stage.snap = e.target.checked; commit(); });
     $('#sNames').addEventListener('change', (e) => { project.stage.names = e.target.checked; commit(); });
   }
