@@ -9,7 +9,7 @@
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const round1 = (v) => Math.round(v * 10) / 10;
   const round2 = (v) => Math.round(v * 100) / 100;
-  const round3 = (v) => Math.round(v * 1000) / 1000; // 박자에 맞춘 시간은 0.1초보다 잘게 둠
+  const round3 = (v) => Math.round(v * 1000) / 1000;
   const ease = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
   const fEnd = (f) => f.start + f.dur;
   const fmtTime = (t) => {
@@ -104,9 +104,7 @@
     const lights = Array.isArray(p.lights)
       ? p.lights.filter((l) => l && l.id).map((l) => ({ id: String(l.id), name: String(l.name || '핀 조명'), from: LIGHT_FROM[l.from] ? l.from : 'top' }))
       : [];
-    const b = p.beat, bpm = Number(b && b.bpm);
-    const beat = bpm ? { bpm: clamp(bpm, 40, 240), offset: Math.max(0, Number(b.offset) || 0), show: b.show !== false, snap: b.snap !== false } : null;
-    return { name: String(p.name || '새 작품'), stage, dancers, props, lights, comments, formations, beat };
+    return { name: String(p.name || '새 작품'), stage, dancers, props, lights, comments, formations };
   }
 
   function loadProject() {
@@ -213,23 +211,6 @@
     const last = list.length ? fEnd(list[list.length - 1]) : 0;
     return Math.max(last + 1, S.music ? S.music.duration : 0, 10);
   };
-
-  /* ---------- 박자 ---------- */
-  const beatLen = () => 60 / project.beat.bpm;
-  const beatShown = () => !!(project.beat && project.beat.show);
-  /** 가장 가까운 박자의 시간 */
-  const nearBeat = (t) => {
-    const len = beatLen(), o = project.beat.offset;
-    let n = Math.round((t - o) / len);
-    while (o + n * len < -1e-6) n++;
-    return round3(Math.max(0, o + n * len));
-  };
-  /** 시간 t 의 박자: n 은 첫 박에서 몇 박째(0부터), eight 는 몇 번째 8카운트, count 는 1~8 */
-  function beatAt(t) {
-    const n = Math.floor((t - project.beat.offset) / beatLen() + 0.01);
-    return { n, eight: Math.floor(n / 8) + 1, count: (((n % 8) + 8) % 8) + 1 };
-  }
-  const beatText = (t) => { const b = beatAt(t); return b.n < 0 ? '시작 전' : `${b.eight}번째 8의 ${b.count}`; };
 
   /* ---------- 등장과 퇴장 ---------- */
   // 무대 밖에 있는 댄서는 자리에 off('left' | 'right' | 'back', 객석에서 본 방향)가 붙음
@@ -1651,44 +1632,9 @@
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   /* ---------- 타임라인 그리기 ---------- */
-  const TL = { left: 12, top: 34, cy: 27, beatH: 15, get rulerH() { return beatShown() ? 26 + this.beatH : 26; } };
+  const TL = { left: 12, top: 34, rulerH: 26, cy: 27 };
   const tx = (t) => TL.left + (t - S.tl.scroll) * S.tl.pps;
   const tt = (x) => (x - TL.left) / S.tl.pps + S.tl.scroll;
-
-  /** 박자 줄: 8카운트마다 굵은 선과 번호, 넓으면 카운트 숫자까지 */
-  function drawBeats(ctx, w, bot) {
-    const len = beatLen(), o = project.beat.offset, px = len * S.tl.pps;
-    ctx.fillStyle = '#131a22';
-    ctx.fillRect(0, bot, w, TL.beatH);
-    let every = 8; // 번호가 겹치지 않을 만큼 건너뜀
-    while (px * every < 26) every *= 2;
-    const step = px >= 7 ? 1 : every;
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const from = Math.max(0, Math.ceil((tt(-20) - o) / len / step)) * step;
-    const end = Math.min(tt(w + 20), tlEnd());
-    for (let n = from; o + n * len <= end + 1e-6; n += step) {
-      const x = Math.round(tx(o + n * len)) + 0.5, first = n % 8 === 0;
-      ctx.fillStyle = first ? 'rgba(125, 211, 252, .6)' : 'rgba(125, 211, 252, .16)';
-      ctx.fillRect(x - 0.5, TL.top, 1, bot - TL.top);
-      if (first && n % every === 0) {
-        const s = String(n / 8 + 1);
-        ctx.font = '700 11px system-ui, sans-serif';
-        const bw = ctx.measureText(s).width + 8;
-        roundRect(ctx, x - bw / 2, bot + 1, bw, TL.beatH - 2, 4);
-        ctx.fillStyle = '#7dd3fc';
-        ctx.fill();
-        ctx.fillStyle = '#082233';
-        ctx.fillText(s, x, bot + TL.beatH / 2 + 0.5);
-      } else if (!first && px >= 13) {
-        ctx.font = '10px system-ui, sans-serif';
-        ctx.fillStyle = '#6f8597';
-        ctx.fillText(String((n % 8) + 1), x, bot + TL.beatH / 2 + 0.5);
-      }
-    }
-    ctx.restore();
-  }
 
   function drawTimeline() {
     const { w, h } = fitCanvas(tlCv, tctx);
@@ -1792,8 +1738,6 @@
     // 눈금
     ctx.fillStyle = '#0d1014';
     ctx.fillRect(0, bot, w, TL.rulerH);
-    if (beatShown()) drawBeats(ctx, w, bot);
-    const rul = h - 26;
     const steps = [0.5, 1, 2, 5, 10, 15, 30, 60];
     const step = steps.find((s) => s * S.tl.pps >= 56) || 60;
     const minor = step / 5;
@@ -1806,9 +1750,9 @@
     for (let t = Math.max(0, tStart); tx(t) < w; t += minor) {
       const x = Math.round(tx(t)) + 0.5;
       const major = Math.abs(t / step - Math.round(t / step)) < 1e-6;
-      ctx.moveTo(x, rul);
-      ctx.lineTo(x, rul + (major ? 8 : 4));
-      if (major) ctx.fillText(fmtTime(t).replace(/\.0$/, ''), x, rul + 10);
+      ctx.moveTo(x, bot);
+      ctx.lineTo(x, bot + (major ? 8 : 4));
+      if (major) ctx.fillText(fmtTime(t).replace(/\.0$/, ''), x, bot + 10);
     }
     ctx.stroke();
 
@@ -1834,22 +1778,10 @@
     }
   }
 
-  function updateCount() {
-    const el = $('#btnBeat'), on = beatShown();
-    const b = on ? beatAt(S.time) : null;
-    const html = on ? `♩ ${b.n < 0 ? '–' : `${b.eight}<i>-</i><b>${b.count}</b>`}` : '♩ 박자';
-    if (el.dataset.now !== html) { el.dataset.now = html; el.innerHTML = html; el.classList.toggle('count', on); }
-    if ($('#beatDialog').open) {
-      const big = $('#beatNow'), ok = project.beat && beatAt(S.time).n >= 0, c = ok ? beatAt(S.time).count : 0;
-      big.textContent = ok ? c : '–';
-      big.classList.toggle('one', c === 1);
-    }
-  }
   function drawAll() {
     drawStage();
     drawTimeline();
     $('#timeLabel').textContent = fmtTime(S.time);
-    updateCount();
     updateToolState();
     if (lightUiFi !== editIdx()) renderLights(); // 이동 구간에 들어가거나 나오면 조명 탭도 바꿈
   }
@@ -1918,7 +1850,6 @@
     const b = $('#btnPlay');
     b.textContent = S.playing ? '❚❚' : '▶';
     b.setAttribute('aria-label', S.playing ? '일시정지' : '재생');
-    $('#btnBeatPlay').textContent = S.playing ? '❚❚ 멈춤' : '▶ 재생';
   };
 
   /* ---------- 무대 조작 ---------- */
@@ -2168,7 +2099,6 @@
 
   /* ---------- 타임라인 조작 ---------- */
   let tdrag = null;
-  const snapOn = (e) => beatShown() && project.beat.snap && !e.altKey;
   function hitComment(x, y) {
     if (Math.abs(y - TL.cy) > 9) return null;
     let best = null, bd = 9;
@@ -2248,12 +2178,10 @@
     const prevEnd = i > 0 ? fEnd(list[i - 1]) : 0;
     const nextStart = i < list.length - 1 ? list[i + 1].start : Infinity;
     if (tdrag.kind === 'move') {
-      const want = tdrag.start0 + dt;
-      f.start = round3(clamp(snapOn(e) ? nearBeat(want) : round1(want), prevEnd, nextStart - f.dur));
+      f.start = round3(clamp(round1(tdrag.start0 + dt), prevEnd, nextStart - f.dur));
       S.time = f.start;
     } else {
-      const want = f.start + tdrag.dur0 + dt;
-      f.dur = round3(clamp((snapOn(e) ? nearBeat(want) : round1(want)) - f.start, 0.2, nextStart - f.start));
+      f.dur = round3(clamp(round1(tdrag.dur0 + dt), 0.2, nextStart - f.start));
     }
     S.selF = f.id;
     renderInspector();
@@ -2453,96 +2381,7 @@
     toast(side ? `${OFF_NAMES[side]}으로 퇴장합니다. 재생하면 이 대형으로 오는 동안 걸어 나갑니다` : '무대로 등장합니다. 끌어서 자리를 잡으세요');
   }
 
-  /* ---------- 박자 맞추기 ---------- */
-  let taps = [];
-  function renderBeat() {
-    const b = project.beat;
-    const set = (id, v) => { const el = $(id); if (document.activeElement !== el) el.value = v; };
-    $('#bShow').checked = beatShown();
-    set('#bBpm', b ? round2(b.bpm) : '');
-    set('#bOffset', b ? round2(b.offset) : '');
-    $('#bSnap').checked = !b || b.snap;
-    for (const id of ['#bOffset', '#bSnap', '#btnBeatHere', '#btnBeatAll', '#btnBeatMinus', '#btnBeatPlus', '#btnOffMinus', '#btnOffPlus', '#bShow']) $(id).disabled = !b;
-    $('#btnBeatPlay').textContent = S.playing ? '❚❚ 멈춤' : '▶ 재생';
-  }
-  function setBeat(ch) {
-    project.beat = { bpm: 120, offset: 0, show: true, snap: true, ...project.beat, ...ch };
-    project.beat.bpm = clamp(project.beat.bpm, 40, 240);
-    project.beat.offset = round3(Math.max(0, project.beat.offset));
-    renderBeat();
-    drawAll();
-  }
-  /** 누른 시간들에 직선을 맞춰 빠르기와 첫 박을 구함 */
-  function tapBeat() {
-    const now = performance.now() / 1000, media = S.playing;
-    const prev = taps[taps.length - 1];
-    if (prev && (now - prev.now > 2.5 || prev.media !== media)) taps = [];
-    // S.time 은 화면을 그릴 때만 바뀌므로 지금 순간의 재생 위치를 따로 구함
-    const at = S.useAudio && !audio.paused ? audio.currentTime : S.time + Math.max(0, now - S.lastTs / 1000) * S.speed;
-    taps.push({ now, media, t: media ? at : now });
-    const n = taps.length;
-    if (n < 4) { $('#tapInfo').textContent = `${n}번 눌렀습니다. 계속 누르세요`; return; }
-    const mt = taps.reduce((s, p) => s + p.t, 0) / n, mi = (n - 1) / 2;
-    let sxy = 0, sxx = 0;
-    taps.forEach((p, i) => { sxy += (i - mi) * (p.now * (media ? S.speed : 1)); // 간격은 시계로 잼
-      sxx += (i - mi) ** 2; });
-    const slope = sxy / sxx;
-    if (!(slope > 0.2)) return;
-    const bpm = Math.round(60 / slope); // 노래 빠르기는 거의 정수
-    const ch = { bpm };
-    if (media) {
-      const len = 60 / bpm;
-      ch.offset = (((mt - mi * len) % (len * 8)) + len * 8) % (len * 8); // 첫 번째로 누른 박이 1
-    }
-    setBeat(ch);
-    $('#tapInfo').textContent = `${n}번 누름 · 빠르기 ${bpm}${n < 16 ? ' (16번 이상 누르면 더 정확합니다)' : ''}`;
-  }
-  /** 모든 대형의 시작과 끝을 가장 가까운 박자로 */
-  function snapAllToBeat() {
-    let end = 0;
-    for (const f of fs()) {
-      const s = Math.max(end, nearBeat(f.start));
-      const e = Math.max(round3(s + beatLen()), nearBeat(fEnd(f)));
-      f.start = s;
-      f.dur = round3(e - s);
-      end = e;
-    }
-    S.time = (fs()[Math.max(0, selFormation())] || { start: 0 }).start + 0.001;
-    commit();
-    toast('모든 대형을 박자에 맞췄습니다');
-  }
-  function bindBeat() {
-    const dlg = $('#beatDialog');
-    let before = '', started = false;
-    $('#btnBeat').addEventListener('click', () => {
-      before = JSON.stringify(project.beat || null);
-      taps = [];
-      started = false;
-      $('#tapInfo').textContent = '';
-      dlg.showModal();
-      renderBeat();
-      updateCount();
-    });
-    dlg.addEventListener('close', () => {
-      if (started && S.playing) pause();
-      if (JSON.stringify(project.beat || null) !== before) commit();
-      else drawAll();
-    });
-    $('#btnBeatPlay').addEventListener('click', () => { taps = []; if (S.playing) pause(); else { started = true; play(); } renderBeat(); });
-    $('#btnTap').addEventListener('pointerdown', (e) => { e.preventDefault(); tapBeat(); });
-    $('#btnTap').addEventListener('click', (e) => { if (e.detail === 0) tapBeat(); }); // 키보드로 누를 때
-    $('#bShow').addEventListener('change', (e) => setBeat({ show: e.target.checked }));
-    $('#bSnap').addEventListener('change', (e) => setBeat({ snap: e.target.checked }));
-    $('#bBpm').addEventListener('change', (e) => { const v = Number(e.target.value); if (v) setBeat({ bpm: v }); e.target.value = project.beat ? round2(project.beat.bpm) : ''; });
-    $('#bOffset').addEventListener('change', (e) => setBeat({ offset: Number(e.target.value) || 0 }));
-    const nudge = (id, fn) => $(id).addEventListener('click', () => setBeat(fn(project.beat)));
-    nudge('#btnBeatMinus', (b) => ({ bpm: round2(b.bpm - 0.1) }));
-    nudge('#btnBeatPlus', (b) => ({ bpm: round2(b.bpm + 0.1) }));
-    nudge('#btnOffMinus', (b) => ({ offset: b.offset - 0.02 }));
-    nudge('#btnOffPlus', (b) => ({ offset: b.offset + 0.02 }));
-    nudge('#btnBeatHere', () => ({ offset: S.time }));
-    $('#btnBeatAll').addEventListener('click', snapAllToBeat);
-    $('#btnBeatClose').addEventListener('click', () => dlg.close());
+  function bindExit() {
     $('#exitDialog').querySelectorAll('[data-exit]').forEach((b) => b.addEventListener('click', () => applyExit(b.dataset.exit)));
     $('#btnExitClose').addEventListener('click', () => $('#exitDialog').close());
   }
@@ -2896,15 +2735,12 @@
   function addFormationAfter(baseI, copyName) {
     const list = fs();
     const base = list[baseI];
-    // 박자를 쓰면 이동 4카운트, 길이 8카운트
-    const bt = beatShown() ? beatLen() : 0;
-    const gap = bt ? bt * 4 : 2, dur = bt ? bt * 8 : 4;
-    const on = (t) => (bt ? nearBeat(t) : round1(t));
+    const gap = 2, dur = 4;
     const nf = {
       id: uid(),
       name: copyName ? `${base.name} 복사` : `대형 ${list.length + 1}`,
-      start: Math.max(round3(fEnd(base)), on(fEnd(base) + gap)),
-      dur: copyName ? base.dur : round3(dur),
+      start: round3(fEnd(base) + gap),
+      dur: copyName ? base.dur : dur,
       note: '',
       positions: Object.fromEntries(project.dancers.map((d) => [d.id, { ...posOf(baseI, d.id) }])),
       propPos: Object.fromEntries(project.props.map((o) => [o.id, { ...propPosOf(baseI, o.id) }])),
@@ -2913,8 +2749,7 @@
     };
     const next = list[baseI + 1];
     if (next) {
-      let need = fEnd(nf) + gap - next.start;
-      if (bt) need = Math.ceil(need / bt - 0.01) * bt; // 뒤 대형도 박자에 맞은 채로 밀림
+      const need = fEnd(nf) + gap - next.start;
       if (need > 0) for (let j = baseI + 1; j < list.length; j++) list[j].start = round3(list[j].start + need);
     }
     list.splice(baseI + 1, 0, nf);
@@ -2946,14 +2781,8 @@
     set('#fStart', round2(f.start));
     set('#fDur', round2(f.dur));
     set('#fTrans', i > 0 ? round2(f.start - fEnd(fs()[i - 1])) : round2(f.start));
-    const info = [];
-    if (beatShown()) {
-      const cnt = (s) => `${round1(s / beatLen())}카운트`;
-      info.push(`${beatText(f.start)}에 시작 · 길이 ${cnt(f.dur)}${i > 0 ? ` · 이동 ${cnt(f.start - fEnd(fs()[i - 1]))}` : ''}`);
-    }
     const outs = project.dancers.filter((d) => posOf(i, d.id).off);
-    if (outs.length) info.push(`무대 밖: ${outs.map((d) => `${d.name}(${OFF_NAMES[posOf(i, d.id).off]})`).join(', ')}`);
-    $('#fInfo').innerHTML = info.map(esc).join('<br>');
+    $('#fInfo').textContent = !outs.length ? '' : `무대 밖: ${outs.map((d) => `${d.name}(${OFF_NAMES[posOf(i, d.id).off]})`).join(', ')}`;
     set('#fNote', f.note || '');
     $('#btnDelFormation').disabled = fs().length <= 1;
   }
@@ -3647,7 +3476,7 @@
 
     bindInspector();
     bindLights();
-    bindBeat();
+    bindExit();
     bindStageForm();
 
     window.addEventListener('keydown', (e) => {
