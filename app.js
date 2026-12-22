@@ -290,8 +290,8 @@
   const SCHOOL_T = { rig: 'school', side: 1.5, shape: 't', width: 16.38, depth: 8.19, extW: 3.64, extL: 11.83, cut: 1.82, high: 1.8, truss: true };
   /** 사진에서 어림잡은 동아리 축제 무대. 바닥 판(91cm) 12×7장, 앞 가운데 8장이 한 장만큼 더 나옴 */
   const FESTIVAL = { rig: 'festival', side: 0, shape: 't', width: 10.92, depth: 6.37, extW: 7.28, extL: 0.91, cut: 0, high: 1, truss: true };
-  /** 정면 사진에서 어림잡은 실내 강당. 스크린(16:9, 너비 5.75m로 봄)을 자로 씀. 돌출은 없고 뒤 모서리만 비스듬함 */
-  const HALL = { rig: 'hall', side: 0, shape: 't', width: 13.2, depth: 4, extW: 13.2, extL: 0, cut: 1.2, high: 0.8, truss: true };
+  /** 정면 사진에서 어림잡은 실내 강당. 스크린(16:9, 너비 6.7m로 봄)을 자로 씀. 돌출은 없고 뒤 모서리만 비스듬함 */
+  const HALL = { rig: 'hall', side: 0, shape: 't', width: 16.5, depth: 6.5, extW: 16.5, extL: 0, cut: 2, high: 0.9, truss: true };
   /** 지금 무대의 치수. ext: 객석 쪽으로 나온 길이, cut: 뒤쪽 모서리를 비스듬히 자른 길이 */
   function deck() {
     const st = project.stage;
@@ -308,7 +308,7 @@
   /** 사진에서 읽은 앞쪽 모니터 스피커 자리. x 는 무대 가운데에서, gap 은 무대 앞 끝에서 스피커 가운데까지(m) */
   const WEDGE = { w: 0.75, d: 0.5, h: 0.38 };
   const WEDGE_SPOTS = {
-    hall: { gap: 0.75, half: 6.6, xs: [-4.5, -3.05, -1.6, 2.5, 4.05] },
+    hall: { gap: 0.9, half: 8.25, xs: [-3.65, -2.55, -1.45, 2, 3.2] },
     festival: { gap: 0.3, half: 3.64, xs: [-3, -1, 1, 3] },
   };
   function wedges() {
@@ -675,12 +675,12 @@
   /** 실내 강당: 나무 뒷벽과 스크린, 양옆 커튼, 비스듬한 옆벽, 천장 조명 세 줄 */
   function hallModel(dk) {
     const lines = [], panels = [], lamps = [];
-    const hw = dk.hw, back = dk.hd, top = 5.6;
+    const hw = dk.hw, back = dk.hd, top = 6.4;
     const panel = (kind, side, a, b, z0, z1) => panels.push({ kind, side, pts: [[...a, z0], [...b, z0], [...b, z1], [...a, z1]] });
-    const sw = Math.min(2.875, hw * 0.42), fx = sw * 1.19, cx = Math.min(fx + 0.75, hw - dk.cut);
-    panel('wood', 'back', [-fx, back + 0.05], [fx, back + 0.05], 0, 4.35);
-    panel('curtain', 'back', [-fx, back + 0.05], [fx, back + 0.05], 4.25, top);
-    panel('screen', 'back', [-sw, back], [sw, back], 0.7, 0.7 + (sw * 2 * 9) / 16);
+    const sw = Math.min(3.35, hw * 0.42), fx = sw * 1.19, cx = Math.min(fx + 0.75, hw - dk.cut);
+    panel('wood', 'back', [-fx, back + 0.05], [fx, back + 0.05], 0, 5.05);
+    panel('curtain', 'back', [-fx, back + 0.05], [fx, back + 0.05], 4.95, top);
+    panel('screen', 'back', [-sw, back], [sw, back], 0.84, 0.84 + (sw * 2 * 9) / 16);
     for (const k of [-1, 1]) {
       const side = k < 0 ? 'left' : 'right';
       panel('curtain', 'back', [k * fx, back + 0.05], [k * cx, back + 0.05], 0, top);
@@ -688,7 +688,7 @@
       if (dk.cut > 0) panel('wall', side, [k * (hw - dk.cut), back], [k * hw, back - dk.cut], 0, top);
       panel('wall', side, [k * hw, back - dk.cut], [k * hw, Math.max(-back, back - dk.cut - 1.2)], 0, top);
     }
-    for (const [d, z, w, n] of [[0.18, 4.45, 0.55, 12], [0.35, 4.9, 0.62, 11], [0.53, 4.9, 0.59, 12]]) {
+    for (const [d, z, w, n] of [[0.13, 5.1, 0.5, 12], [0.28, 5.6, 0.56, 11], [0.43, 5.7, 0.54, 12]]) {
       const y = back - dk.hd * 2 * d, x = hw * w;
       lines.push({ side: 'back', a: [-x - 0.4, y, z + 0.2], b: [x + 0.4, y, z + 0.2] });
       for (let i = 0; i < n; i++) lamps.push({ side: 'back', p: [-x + (2 * x * i) / (n - 1), y, z] });
