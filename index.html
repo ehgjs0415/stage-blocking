@@ -105,12 +105,13 @@
         </label>
         <button class="btn block" id="btnSchoolT" title="도면 크기 그대로 맞춥니다">학교 야외 무대로 맞추기</button>
         <button class="btn block" id="btnFestival" title="사진으로 어림잡은 크기입니다(약 10.9 × 6.4m)">동아리 축제 무대로 맞추기</button>
+        <button class="btn block" id="btnHall" title="정면 사진으로 어림잡은 크기입니다(약 13.2 × 4m)">실내 강당 무대로 맞추기</button>
         <button class="btn block" id="btnBaseStage" title="가로 10m, 세로 7m 사각형 무대로 돌아가고 철골을 끕니다">기본 무대로 되돌리기</button>
         <label>무대 너비(m)<input id="sWidth" type="number" step="any" min="2" max="40"></label>
         <label>무대 깊이(m)<input id="sDepth" type="number" step="any" min="2" max="40"></label>
         <div id="tFields" hidden>
           <label>돌출 무대 폭(m)<input id="sExtW" type="number" step="any" min="1" max="40"></label>
-          <label>돌출 무대 길이(m)<input id="sExtL" type="number" step="any" min="0.5" max="30"></label>
+          <label>돌출 무대 길이(m)<input id="sExtL" type="number" step="any" min="0" max="30"></label>
           <label>뒤쪽 모서리 자른 길이(m)<input id="sCut" type="number" step="any" min="0" max="10"></label>
           <label>무대 높이(m, 3D에서 보임)<input id="sHigh" type="number" step="any" min="0" max="5"></label>
         </div>
@@ -253,6 +254,6 @@
     <form method="dialog"><button class="btn primary">닫기</button></form>
   </dialog>
 </div>
-<script src="app.js?v=28"></script>
+<script src="app.js?v=29"></script>
 </body>
 </html>

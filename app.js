@@ -47,7 +47,7 @@
       stage[k] = Number(stage[k]);
     }
     if (stage.shape !== 't') stage.shape = 'rect';
-    if (stage.rig !== 'festival') stage.rig = 'school';
+    if (!['festival', 'hall'].includes(stage.rig)) stage.rig = 'school';
     // 철골 설정이 생기기 전에 만든 T자 작품은 켠 것으로 봄
     stage.truss = p.stage && p.stage.truss !== undefined ? !!p.stage.truss : stage.shape === 't';
     const dancers = Array.isArray(p.dancers)
@@ -289,6 +289,8 @@
   const SCHOOL_T = { rig: 'school', side: 1.5, shape: 't', width: 16.38, depth: 8.19, extW: 3.64, extL: 11.83, cut: 1.82, high: 1.8, truss: true };
   /** 사진에서 어림잡은 동아리 축제 무대. 바닥 판(91cm) 12×7장, 앞 가운데 8장이 한 장만큼 더 나옴 */
   const FESTIVAL = { rig: 'festival', side: 0, shape: 't', width: 10.92, depth: 6.37, extW: 7.28, extL: 0.91, cut: 0, high: 1, truss: true };
+  /** 정면 사진에서 어림잡은 실내 강당. 스크린(16:9, 너비 5.75m로 봄)을 자로 씀. 돌출은 없고 뒤 모서리만 비스듬함 */
+  const HALL = { rig: 'hall', side: 0, shape: 't', width: 13.2, depth: 4, extW: 13.2, extL: 0, cut: 1.2, high: 0.8, truss: true };
   /** 지금 무대의 치수. ext: 객석 쪽으로 나온 길이, cut: 뒤쪽 모서리를 비스듬히 자른 길이 */
   function deck() {
     const st = project.stage;
@@ -319,7 +321,7 @@
     return [
       [{ x: -hw, y: -hd }, { x: hw, y: -hd }, { x: hw, y: hd - cut }, { x: hw - cut, y: hd }, { x: cut - hw, y: hd }, { x: -hw, y: hd - cut }],
       rect(-hw - side, -hd, hw + side, hd - cut),
-      rect(-ew, -hd - ext, ew, -hd),
+      ...(ext > 0 ? [rect(-ew, -hd - ext, ew, -hd)] : []), // 돌출이 없으면 넓이 0인 조각을 만들지 않음
     ];
   }
   /** 무대 밖이면 가장 가까운 무대 안쪽 자리로 */
@@ -530,8 +532,8 @@
     const rig = project.stage.rig;
     const key = rig + JSON.stringify(dk);
     if (trussCache.key === key) return trussCache.data;
-    if (rig === 'festival') {
-      trussCache = { key, data: festivalModel(dk) };
+    if (rig === 'festival' || rig === 'hall') {
+      trussCache = { key, data: rig === 'hall' ? hallModel(dk) : festivalModel(dk) };
       return trussCache.data;
     }
     const lines = [], panels = [], seen = new Set();
@@ -656,6 +658,30 @@
     return { lines, panels, boxes, lamps, top, backY: back + 0.35, inX: rx };
   }
 
+  /** 실내 강당: 나무 뒷벽과 스크린, 양옆 커튼, 비스듬한 옆벽, 천장 조명 세 줄 */
+  function hallModel(dk) {
+    const lines = [], panels = [], lamps = [];
+    const hw = dk.hw, back = dk.hd, top = 5.6;
+    const panel = (kind, side, a, b, z0, z1) => panels.push({ kind, side, pts: [[...a, z0], [...b, z0], [...b, z1], [...a, z1]] });
+    const sw = Math.min(2.875, hw * 0.42), fx = sw * 1.19, cx = Math.min(fx + 0.75, hw - dk.cut);
+    panel('wood', 'back', [-fx, back + 0.05], [fx, back + 0.05], 0, 4.35);
+    panel('curtain', 'back', [-fx, back + 0.05], [fx, back + 0.05], 4.25, top);
+    panel('screen', 'back', [-sw, back], [sw, back], 0.7, 0.7 + (sw * 2 * 9) / 16);
+    for (const k of [-1, 1]) {
+      const side = k < 0 ? 'left' : 'right';
+      panel('curtain', 'back', [k * fx, back + 0.05], [k * cx, back + 0.05], 0, top);
+      if (hw - dk.cut - cx > 0.05) panel('wall', 'back', [k * cx, back], [k * (hw - dk.cut), back], 0, top);
+      if (dk.cut > 0) panel('wall', side, [k * (hw - dk.cut), back], [k * hw, back - dk.cut], 0, top);
+      panel('wall', side, [k * hw, back - dk.cut], [k * hw, Math.max(-back, back - dk.cut - 1.2)], 0, top);
+    }
+    for (const [d, z, w, n] of [[0.18, 4.45, 0.55, 12], [0.35, 4.9, 0.62, 11], [0.53, 4.9, 0.59, 12]]) {
+      const y = back - dk.hd * 2 * d, x = hw * w;
+      lines.push({ side: 'back', a: [-x - 0.4, y, z + 0.2], b: [x + 0.4, y, z + 0.2] });
+      for (let i = 0; i < n; i++) lamps.push({ side: 'back', p: [-x + (2 * x * i) / (n - 1), y, z] });
+    }
+    return { lines, panels, boxes: [], lamps, top, backY: back, inX: hw };
+  }
+
   /** near=false: 무대 너머에 있는 것(먼저 그림), near=true: 카메라와 무대 사이에 있는 것(맨 나중에 그림) */
   function drawTruss(ctx, P, near) {
     const dk = deck(), m = trussModel(), e = P.eye;
@@ -690,7 +716,7 @@
           g.addColorStop(0, '#31485a');
           g.addColorStop(1, '#22333f');
           ctx.fillStyle = g;
-        } else ctx.fillStyle = q.kind === 'strip' ? '#3a4a6b' : '#29333e';
+        } else ctx.fillStyle = { strip: '#3a4a6b', wood: '#4a3029', curtain: '#4a1822', wall: '#3a2220' }[q.kind] || '#29333e';
         ctx.fill();
         ctx.strokeStyle = q.kind === 'screen' ? '#7f95a8' : '#5b6877';
         ctx.lineWidth = q.kind === 'screen' ? 1.5 : 1;
@@ -725,14 +751,14 @@
         const p = P(...l.p);
         if (p.z < 0.5) continue;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, clamp(P.size(0.13, p.z), 1.5, 9), 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, clamp(P.size(project.stage.rig === 'hall' ? 0.09 : 0.13, p.z), 1.5, 9), 0, Math.PI * 2);
         ctx.fillStyle = near ? 'rgba(190, 225, 235, .2)' : 'rgba(190, 225, 235, .85)';
         ctx.fill();
       }
     };
     ctx.save();
     ctx.lineCap = 'round';
-    if (near) { fillPanels(); strokeLines(); fillLamps(); fillBoxes(); } else { fillBoxes(); strokeLines(); fillPanels(); fillLamps(); }
+    if (near) { fillPanels(); strokeLines(); fillLamps(); fillBoxes(); } else if (project.stage.rig === 'hall') { fillPanels(); strokeLines(); fillLamps(); } else { fillBoxes(); strokeLines(); fillPanels(); fillLamps(); }
     ctx.restore();
   }
 
@@ -2338,6 +2364,10 @@
       Object.assign(project.stage, FESTIVAL);
       shapeChanged('동아리 축제 무대로 맞췄습니다');
     });
+    $('#btnHall').addEventListener('click', () => {
+      Object.assign(project.stage, HALL);
+      shapeChanged('실내 강당 무대로 맞췄습니다');
+    });
     $('#btnBaseStage').addEventListener('click', () => {
       // 모양·크기·철골만 처음 값으로. 격자나 이름 표시 같은 보기 설정은 그대로 둠
       const base = defaultProject().stage;
@@ -2345,7 +2375,7 @@
       shapeChanged('기본 무대로 되돌렸습니다');
     });
     num('#sExtW', 'extW', 1, 40);
-    num('#sExtL', 'extL', 0.5, 30);
+    num('#sExtL', 'extL', 0, 30);
     num('#sCut', 'cut', 0, 10);
     num('#sHigh', 'high', 0, 5);
     num('#sWidth', 'width', 2, 40);
