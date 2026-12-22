@@ -2240,6 +2240,12 @@
       Object.assign(project.stage, SCHOOL_T);
       shapeChanged('학교 야외 무대 크기로 맞췄습니다');
     });
+    $('#btnBaseStage').addEventListener('click', () => {
+      // 모양·크기·철골만 처음 값으로. 격자나 이름 표시 같은 보기 설정은 그대로 둠
+      const base = defaultProject().stage;
+      for (const k of ['shape', 'width', 'depth', 'side', 'extW', 'extL', 'cut', 'high', 'truss']) project.stage[k] = base[k];
+      shapeChanged('기본 무대로 되돌렸습니다');
+    });
     num('#sExtW', 'extW', 1, 40);
     num('#sExtL', 'extL', 0.5, 30);
     num('#sCut', 'cut', 0, 10);
