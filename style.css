@@ -159,13 +159,6 @@ input[type=color] { width: 36px; height: 34px; padding: 2px; border: 1px solid v
 .time { font-variant-numeric: tabular-nums; min-width: 70px; text-align: center; color: var(--muted); }
 .toggle { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; cursor: pointer; }
 
-#fInfo:empty { display: none; }
-#fInfo { color: #7dd3fc; margin: 0 0 8px; }
-.exit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
-.exit-grid [data-exit="back"], .exit-grid [data-exit=""] { grid-column: 1 / -1; }
-#exitDialog { max-width: min(420px, 94vw); }
-#exitDialog .check { display: block; margin: 8px 0; }
-#exitDialog .check[hidden] { display: none !important; }
 .timeline-wrap { position: relative; height: 120px; background: #0d1014; border-top: 1px solid var(--line); }
 #timeline { width: 100%; height: 100%; display: block; touch-action: none; }
 .tl-zoom { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 4px; }

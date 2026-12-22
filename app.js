@@ -8,7 +8,6 @@
   const uid = () => Math.random().toString(36).slice(2, 10);
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const round1 = (v) => Math.round(v * 10) / 10;
-  const round2 = (v) => Math.round(v * 100) / 100;
   const round3 = (v) => Math.round(v * 1000) / 1000;
   const ease = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
   const fEnd = (f) => f.start + f.dur;
@@ -212,25 +211,6 @@
     return Math.max(last + 1, S.music ? S.music.duration : 0, 10);
   };
 
-  /* ---------- 등장과 퇴장 ---------- */
-  // 무대 밖에 있는 댄서는 자리에 off('left' | 'right' | 'back', 객석에서 본 방향)가 붙음
-  const OFF_GAP = 1;
-  const OFF_NAMES = { left: '왼쪽', right: '오른쪽', back: '뒤쪽' };
-  function offSpot(side, p) {
-    const { hw, hd, side: sd, cut } = deck();
-    if (side === 'back') return { x: clamp(p.x, cut - hw, hw - cut), y: hd + OFF_GAP, off: side };
-    const x = hw + sd + OFF_GAP;
-    return { x: side === 'left' ? -x : x, y: clamp(p.y, -hd, hd - cut), off: side };
-  }
-  /** 무대 위면 1, 가장자리를 벗어나면 점점 0 */
-  function vis(p) {
-    const q = nearestOnDeck(p);
-    return clamp(1 - Math.hypot(q.x - p.x, q.y - p.y) / 0.8, 0, 1);
-  }
-  /** 그릴 때의 진하기. 멈춰서 고칠 때는 무대 밖 댄서도 흐리게 보여 줌 */
-  const showAlpha = (p, live) => (live && !S.playing ? Math.max(vis(p), 0.35) : vis(p));
-  const hasOff = (test) => fs().some((f) => Object.values(f.positions).some((p) => p && p.off && test(p.off)));
-
   /** 대형 fi 에서 댄서의 위치(없으면 앞뒤 대형에서 빌려 옴) */
   function posOf(fi, id) {
     const list = fs();
@@ -267,12 +247,11 @@
     const mixC = (a, b) => { const p = rgbOf(a), q = rgbOf(b); return p.map((v, n) => mix(v, q[n])); };
     const w0 = washOf(i), w1 = washOf(j);
     const at = (l) => (l.follow && fr.pos[l.follow]) || l;
-    const lv = (l) => l.level * (l.follow && fr.pos[l.follow] ? vis(fr.pos[l.follow]) : 1); // 나간 댄서를 따라가던 빛은 꺼짐
     return {
       wash: { rgb: mixC(w0.color, w1.color), level: mix(w0.level, w1.level) },
       spots: (outdoor() ? [] : project.lights).map((o) => {
         const a = lightOf(i, o.id), b = lightOf(j, o.id), p = at(a), q = at(b);
-        return { id: o.id, name: o.name, from: o.from, x: mix(p.x, q.x), y: mix(p.y, q.y), r: mix(a.r, b.r), level: mix(lv(a), lv(b)), rgb: mixC(a.color, b.color), follow: !!(a.follow && fr.pos[a.follow]) };
+        return { id: o.id, name: o.name, from: o.from, x: mix(p.x, q.x), y: mix(p.y, q.y), r: mix(a.r, b.r), level: mix(a.level, b.level), rgb: mixC(a.color, b.color), follow: !!(a.follow && fr.pos[a.follow]) };
       }),
     };
   }
@@ -306,7 +285,7 @@
         for (const d of project.dancers) {
           const p = posOf(i - 1, d.id);
           const q = posOf(i, d.id);
-          out.pos[d.id] = p.off && q.off ? (k < 0.5 ? p : q) : along(p, q, k); // 계속 밖이면 무대를 가로지르지 않음
+          out.pos[d.id] = along(p, q, k);
         }
         for (const o of project.props) {
           const p = propPosOf(i - 1, o.id);
@@ -455,15 +434,27 @@
     const d = k * (d1 + d2);
     return d <= d1 ? mix(p, m, d1 ? d / d1 : 1) : mix(m, q, d2 ? (d - d1) / d2 : 1);
   }
+  /** 버전 34~35 에서 무대 밖(off)으로 보낸 댄서를 가까운 대형의 자리나 무대 가장자리로 되돌림 */
+  function bringBack() {
+    const list = fs();
+    list.forEach((f, i) => {
+      for (const [id, p] of Object.entries(f.positions)) {
+        if (!p || !p.off) continue;
+        let q = null;
+        for (let g = 1; g < list.length && !q; g++) {
+          q = [list[i - g], list[i + g]].map((o) => o && o.positions[id]).find((o) => o && !o.off) || null;
+        }
+        f.positions[id] = nearestOnDeck(q || p);
+      }
+    });
+  }
   /** 무대 모양이 바뀐 뒤 밖에 남은 사람·소품을 안으로 옮기고, 옮긴 수를 돌려줌 */
   function pullInside() {
     let n = 0;
     for (const f of fs()) {
       for (const map of [f.positions, f.propPos]) {
         for (const id of Object.keys(map || {})) {
-          const p = map[id];
-          if (p.off) { map[id] = offSpot(p.off, p); continue; }
-          const q = nearestOnDeck(p);
+          const p = map[id], q = nearestOnDeck(p);
           if (Math.hypot(q.x - p.x, q.y - p.y) > 0.01) { map[id] = { ...p, x: q.x, y: q.y }; n++; }
         }
       }
@@ -476,10 +467,8 @@
     const st = project.stage;
     const totW = st.width + 2 * st.side;
     const padX = 18, padTop = 36, padBot = 36;
-    // 퇴장한 댄서가 있으면 무대 밖 자리도 보이게 여백을 둠
-    const mx = hasOff((o) => o !== 'back') ? OFF_GAP + 0.5 : 0, my = hasOff((o) => o === 'back') ? OFF_GAP + 0.5 : 0;
-    const sc = Math.max(4, Math.min((w - 2 * padX) / (totW + 2 * mx), (h - padTop - padBot) / (st.depth + ext + my)));
-    G = { scale: sc, cx: w / 2, cy: padTop + (h - padTop - padBot) / 2 + ((ext - my) / 2) * sc };
+    const sc = Math.max(4, Math.min((w - 2 * padX) / totW, (h - padTop - padBot) / (st.depth + ext)));
+    G = { scale: sc, cx: w / 2, cy: padTop + (h - padTop - padBot) / 2 + (ext / 2) * sc };
   }
   const toScreen = (p) => ({ x: G.cx + p.x * G.scale, y: G.cy + p.y * G.scale });
   const toWorld = (sx, sy) => ({ x: (sx - G.cx) / G.scale, y: (sy - G.cy) / G.scale });
@@ -1102,7 +1091,6 @@
         for (const d of [...project.props, ...project.dancers]) {
           const isProp = project.props.includes(d), at = isProp ? propPosOf : posOf;
           const p = at(fromI, d.id), q = at(toI, d.id);
-          if (p.off && q.off) continue;
           if (Math.hypot(q.x - p.x, q.y - p.y) < (isProp ? 0.1 : bodyR * 1.2)) continue;
           const a = P(p.x, p.y, 0.01), b = P(q.x, q.y, 0.01);
           ctx.globalAlpha = 0.55;
@@ -1127,7 +1115,6 @@
     for (const g of gh) {
       for (const d of project.dancers) {
         const gp = posOf(g.i, d.id), cur = fr.pos[d.id] || { x: 0, y: 0 };
-        if (gp.off) continue;
         if (Math.hypot(gp.x - cur.x, gp.y - cur.y) < bodyR * 1.2) continue;
         items.push({ z: P(gp.x, gp.y, 0.8).z, draw: () => drawFigure(d, gp, g.kind === 'next' ? 0.28 : 0.16, g.kind) });
       }
@@ -1138,8 +1125,7 @@
     }
     for (const d of project.dancers) {
       const p = fr.pos[d.id] || { x: 0, y: 0 };
-      const al = showAlpha(p, o.live);
-      if (al > 0.01) items.push({ z: P(p.x, p.y, 0.8).z, draw: () => drawFigure(d, p, al, null) });
+      items.push({ z: P(p.x, p.y, 0.8).z, draw: () => drawFigure(d, p, 1, null) });
     }
     for (const m of wedges()) items.push({ z: P(m.x, m.y, 0.2).z, draw: () => drawWedge(m) });
     items.sort((a, b) => b.z - a.z).forEach((it) => it.draw());
@@ -1217,7 +1203,7 @@
       }
       if (project.stage.names && !ghostKind) {
         const lp = P(p.x, p.y, 1.55);
-        ctx.globalAlpha = ghostKind ? Math.min(1, alpha * 2.2) : Math.min(1, alpha * 1.8);
+        ctx.globalAlpha = ghostKind ? Math.min(1, alpha * 2.2) : 1;
         ctx.font = ghostKind ? '11px system-ui, sans-serif' : '600 12px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
@@ -1470,7 +1456,6 @@
           const isProp = project.props.includes(d), at = isProp ? propPosOf : posOf;
           const p0 = at(fromI, d.id), q0 = at(toI, d.id);
           if (isProp && Math.hypot(q0.x - p0.x, q0.y - p0.y) < 0.1) continue; // 안 움직인 소품
-          if (p0.off && q0.off) continue;
           const via = viaPoint(p0, q0);
           const p = toScreen(p0);
           const q = toScreen(q0);
@@ -1517,7 +1502,6 @@
     for (const g of gh) {
       for (const d of project.dancers) {
         const gp = posOf(g.i, d.id);
-        if (gp.off) continue;
         const cur = fr.pos[d.id] || { x: 0, y: 0 };
         if (Math.hypot(gp.x - cur.x, gp.y - cur.y) * G.scale < r * 0.6) continue;
         const p = toScreen(gp);
@@ -1549,24 +1533,13 @@
     // 댄서
     for (const d of project.dancers) {
       const at = fr.pos[d.id] || { x: 0, y: 0 }, p = toScreen(at), col = tone(d.color, at);
-      const al = showAlpha(at, live);
-      if (al <= 0.01) continue;
       ctx.save();
-      ctx.globalAlpha = al;
       ctx.shadowColor = col;
       ctx.shadowBlur = 12;
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
       ctx.fillStyle = col;
       ctx.fill();
-      if (at.off) { // 무대 밖(고칠 때만 보임)
-        ctx.shadowBlur = 0;
-        ctx.globalAlpha = 0.9;
-        ctx.strokeStyle = d.color;
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([4, 3]);
-        ctx.stroke();
-      }
       ctx.restore();
       if (live && S.sel.has(d.id)) {
         ctx.beginPath();
@@ -1580,12 +1553,10 @@
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
         ctx.lineWidth = 3;
-        ctx.globalAlpha = Math.min(1, al * 1.8);
         ctx.strokeStyle = 'rgba(17, 20, 24, .85)';
         ctx.strokeText(d.name, p.x, p.y + r + 4);
         ctx.fillStyle = '#e7ebf0';
         ctx.fillText(d.name, p.x, p.y + r + 4);
-        ctx.globalAlpha = 1;
       }
     }
 
@@ -2039,9 +2010,7 @@
         return clampPos(p);
       };
       const f = fs()[drag.fi];
-      // 무대 밖 댄서만 골라 끌면 무대로 들어오고, 여럿과 함께 끌면 밖에 그대로 둠
-      const bring = Object.values(drag.start).every((p) => p.off) && !Object.keys(drag.startP).length;
-      for (const [id, p0] of Object.entries(drag.start)) f.positions[id] = p0.off && !bring ? { ...p0 } : moved(p0);
+      for (const [id, p0] of Object.entries(drag.start)) f.positions[id] = moved(p0);
       for (const [id, p0] of Object.entries(drag.startP)) f.propPos[id] = { ...moved(p0), rot: p0.rot || 0 };
     } else {
       marquee = { x0: drag.sx, y0: drag.sy, x1: sx, y1: sy };
@@ -2243,28 +2212,21 @@
     const fi = editIdx();
     if (fi < 0) { toast(S.playing ? '재생을 멈추고 쓰세요' : '대형 블록 위에서만 쓸 수 있습니다'); return; }
     // 고른 댄서와 소품을 한데 모아 다룸(아무것도 안 골랐으면 댄서 모두)
-    if (tool === 'exit') {
-      if (!S.sel.size) { toast('먼저 등장하거나 퇴장할 댄서를 고르세요'); return; }
-      openExit(fi);
-      return;
-    }
     const posD = editPositions(fi), posP = editPropPositions(fi);
-    const keepOff = ['swap', 'copy', 'paste'].includes(tool); // 나머지 도구는 무대 위에 있는 사람만 옮김
-    const ds = targets().filter((d) => keepOff || !(posD[d.id] && posD[d.id].off));
-    if (!ds.length) { toast(project.dancers.length ? '무대 위에 있는 댄서가 없습니다' : '댄서가 없습니다'); return; }
+    const ds = targets();
+    if (!ds.length) { toast('댄서가 없습니다'); return; }
     const isProp = (d) => project.props.includes(d);
-    const all = project.dancers.length > 0 && project.dancers.every((d) => ds.includes(d) || posD[d.id].off);
+    const all = project.dancers.length > 0 && project.dancers.every((d) => ds.includes(d));
     const pos = {};
     for (const d of ds) pos[d.id] = { ...(isProp(d) ? posP : posD)[d.id] };
     const turn = (d, fn) => { if (isProp(d)) pos[d.id].rot = fn(pos[d.id].rot || 0); };
     const c = centroid(pos, ds);
     const set = (d, p) => { pos[d.id] = { ...pos[d.id], ...clampPos(p) }; };
-    const place = (d, p) => { pos[d.id] = { ...pos[d.id], x: p.x, y: p.y, off: p.off }; };
+    const place = (d, p) => { pos[d.id] = { ...pos[d.id], x: p.x, y: p.y }; };
     switch (tool) {
       case 'swap': {
         if (ds.length !== 2 || !(S.sel.size + S.selP.size)) { toast('자리를 바꿀 둘을 골라 주세요 (Shift+클릭)'); return; }
         const a = { ...pos[ds[0].id] };
-        if ((a.off || pos[ds[1].id].off) && S.selP.size) { toast('소품은 무대 밖으로 보낼 수 없습니다'); return; }
         place(ds[0], pos[ds[1].id]);
         place(ds[1], a);
         break;
@@ -2329,61 +2291,6 @@
     }
     for (const d of ds) (isProp(d) ? posP : posD)[d.id] = pos[d.id];
     commit();
-  }
-
-  function openExit(fi) {
-    const names = project.dancers.filter((d) => S.sel.has(d.id)).map((d) => d.name);
-    $('#exitWho').textContent = `${fs()[fi].name} · ${names.length > 4 ? `${names.slice(0, 4).join(', ')} 외 ${names.length - 4}명` : names.join(', ')}`;
-    $('#exitRest').checked = false;
-    $('#exitRestRow').hidden = fi >= fs().length - 1;
-    $('#exitDialog').showModal();
-  }
-  /** 고른 댄서를 무대 밖으로 보내거나(side), 무대로 부름(side 가 '') */
-  function applyExit(side) {
-    const fi = editIdx();
-    $('#exitDialog').close();
-    if (fi < 0) return;
-    const last = $('#exitRest').checked ? fs().length - 1 : fi;
-    let n = 0;
-    for (let i = fi; i <= last; i++) {
-      const map = editPositions(i);
-      const free = (id, p, gap) => Object.entries(map).every(([k, q]) => k === id || Math.hypot(q.x - p.x, q.y - p.y) > gap);
-      for (const d of project.dancers) {
-        if (!S.sel.has(d.id)) continue;
-        const cur = map[d.id];
-        if (side) {
-          const p = offSpot(side, nearestOnDeck(cur));
-          // 같은 곳으로 나가는 사람끼리 겹치지 않게 조금씩 비켜 섬
-          const key = side === 'back' ? 'x' : 'y', base = p[key];
-          for (let k = 1; k < 24 && !free(d.id, p, 0.7); k++) {
-            const to = base + Math.ceil(k / 2) * 0.8 * (k % 2 ? -1 : 1);
-            const q = offSpot(side, { ...p, [key]: to });
-            if (Math.abs(q[key] - to) < 1e-6) p[key] = to;
-          }
-          map[d.id] = p;
-          n++;
-        } else if (cur.off) {
-          // 가까운 대형에서 서 있던 자리로, 없거나 누가 있으면 빈자리로
-          let p = null;
-          for (let g = 1; g < fs().length && !p; g++) {
-            for (const j of [i - g, i + g]) {
-              const q = fs()[j] && fs()[j].positions[d.id];
-              if (!p && q && !q.off && free(d.id, q, 0.6)) p = { x: q.x, y: q.y };
-            }
-          }
-          map[d.id] = p || clampPos(freeSpot(map));
-          n++;
-        }
-      }
-    }
-    if (!n) { toast('이미 무대 위에 있습니다'); return; }
-    commit();
-    toast(side ? `${OFF_NAMES[side]}으로 퇴장합니다. 재생하면 이 대형으로 오는 동안 걸어 나갑니다` : '무대로 등장합니다. 끌어서 자리를 잡으세요');
-  }
-
-  function bindExit() {
-    $('#exitDialog').querySelectorAll('[data-exit]').forEach((b) => b.addEventListener('click', () => applyExit(b.dataset.exit)));
-    $('#btnExitClose').addEventListener('click', () => $('#exitDialog').close());
   }
 
   function updateToolState() {
@@ -2665,7 +2572,7 @@
       sz.addEventListener('change', () => commit());
       fol.addEventListener('change', () => {
         const c = cur();
-        if (!fol.value && c.follow) { const p = clampPos(posOf(lightUiFi, c.follow)); c.x = p.x; c.y = p.y; } // 비추던 자리에 그대로 둠
+        if (!fol.value && c.follow) { const p = posOf(lightUiFi, c.follow); c.x = p.x; c.y = p.y; } // 비추던 자리에 그대로 둠
         c.follow = fol.value;
         commit();
       });
@@ -2778,11 +2685,9 @@
     const f = fs()[i];
     const set = (id, v) => { const el = $(id); if (document.activeElement !== el) el.value = v; };
     set('#fName', f.name);
-    set('#fStart', round2(f.start));
-    set('#fDur', round2(f.dur));
-    set('#fTrans', i > 0 ? round2(f.start - fEnd(fs()[i - 1])) : round2(f.start));
-    const outs = project.dancers.filter((d) => posOf(i, d.id).off);
-    $('#fInfo').textContent = !outs.length ? '' : `무대 밖: ${outs.map((d) => `${d.name}(${OFF_NAMES[posOf(i, d.id).off]})`).join(', ')}`;
+    set('#fStart', round1(f.start));
+    set('#fDur', round1(f.dur));
+    set('#fTrans', i > 0 ? round1(f.start - fEnd(fs()[i - 1])) : round1(f.start));
     set('#fNote', f.note || '');
     $('#btnDelFormation').disabled = fs().length <= 1;
   }
@@ -2799,7 +2704,7 @@
     });
     $('#fDur').addEventListener('change', (e) => {
       const f = cur(); if (!f) return;
-      f.dur = round3(Math.max(0.2, Number(e.target.value) || 0.2));
+      f.dur = round1(Math.max(0.2, Number(e.target.value) || 0.2));
       ripple(); commit();
     });
     $('#fTrans').addEventListener('change', (e) => {
@@ -3287,6 +3192,7 @@
     try {
       obj = JSON.parse(await file.text());
       project = normalizeProject(obj.project || obj);
+      bringBack();
     } catch (e) {
       toast('작품 파일을 읽지 못했습니다');
       return;
@@ -3476,7 +3382,6 @@
 
     bindInspector();
     bindLights();
-    bindExit();
     bindStageForm();
 
     window.addEventListener('keydown', (e) => {
@@ -3499,7 +3404,7 @@
         const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
         const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
         const pos = editPositions(fi);
-        for (const id of S.sel) if (!pos[id].off) pos[id] = clampPos({ x: pos[id].x + dx, y: pos[id].y + dy });
+        for (const id of S.sel) pos[id] = clampPos({ x: pos[id].x + dx, y: pos[id].y + dy });
         const pp = editPropPositions(fi);
         for (const id of S.selP) pp[id] = { ...clampPos({ x: pp[id].x + dx, y: pp[id].y + dy }), rot: pp[id].rot || 0 };
         commit();
@@ -3530,6 +3435,7 @@
     if (isNarrow()) $('#side').classList.add('collapsed');
     renderSwatches();
     bind();
+    bringBack();
     syncSelF();
     resetHistory();
     refreshUI();
