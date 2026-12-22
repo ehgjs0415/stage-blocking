@@ -421,7 +421,7 @@
     stageCv.style.cursor = on ? 'grab' : 'default';
     saveView();
     drawStage();
-    if (on && !quiet) toast('3D 보기: 끌어서 돌리고, 휠로 확대합니다. 자리 옮기기는 2D에서 하세요');
+    if (on && !quiet) toast('3D 보기: 댄서·소품을 끌면 옮겨지고, 빈 곳을 끌면 화면이 돌아갑니다');
   }
   function drawGhostLegend(ctx, gh, x, y) {
     const list = fs();
@@ -493,6 +493,14 @@
     const ox = w / 2 - foc * (x0 + x1) / 2, oy = h / 2 + foc * (y0 + y1) / 2;
     const P = (x, y, z) => { const q = raw(x, y, z); return { x: ox + foc * q.x, y: oy - foc * q.y, z: q.z }; };
     P.eye = eye;
+    /** 화면의 한 점이 가리키는, 높이 hz 인 수평면 위의 자리(지평선 위쪽이면 null) */
+    P.at = (sx, sy, hz) => {
+      const a = (sx - ox) / foc, b = (oy - sy) / foc;
+      const dz = f.z + r.z * a + u.z * b;
+      if (dz > -1e-3) return null;
+      const k = (hz - eye.z) / dz;
+      return { x: eye.x + (f.x + r.x * a + u.x * b) * k, y: eye.y + (f.y + r.y * a + u.y * b) * k };
+    };
     P.size = (m, z) => (foc * m) / z; // 깊이 z 에서 m 미터의 화면 크기
     return P;
   }
@@ -1409,17 +1417,56 @@
     for (let i = project.props.length - 1; i >= 0; i--) {
       const o = project.props[i];
       const p = fr.props[o.id];
-      if (!p) continue;
+      if (p && insideProp(o, p, w, 6 / G.scale)) return o;
+    }
+    return null;
+  }
+  function insideProp(o, p, w, pad) {
       const a = (-(p.rot || 0) * Math.PI) / 180;
       const dx = w.x - p.x, dy = w.y - p.y;
       const lx = dx * Math.cos(a) - dy * Math.sin(a);
       const ly = dx * Math.sin(a) + dy * Math.cos(a);
-      const pad = 6 / G.scale;
       const hw = o.w / 2 + pad, hh = o.h / 2 + pad;
       const inside = o.shape === 'circle' ? (lx * lx) / (hw * hw) + (ly * ly) / (hh * hh) <= 1 : Math.abs(lx) <= hw && Math.abs(ly) <= hh;
-      if (inside) return o;
+      return inside;
+  }
+  /** 3D 화면에서 (sx, sy) 에 있는 댄서나 소품. h 는 집은 높이 */
+  function hit3D(sx, sy) {
+    const P = makeCam(S.cam, stageCv.clientWidth, stageCv.clientHeight);
+    const fr = frameAt(S.time);
+    const bodyR = clamp(project.stage.dot / 2, 0.15, 0.4);
+    let best = null;
+    const better = (c) => !best || c.off < best.off - 0.5 || (Math.abs(c.off - best.off) <= 0.5 && c.z < best.z);
+    for (const d of project.dancers) {
+      const w = fr.pos[d.id] || { x: 0, y: 0 };
+      const a = P(w.x, w.y, 0), b = P(w.x, w.y, 1.7);
+      const ex = b.x - a.x, ey = b.y - a.y, L = ex * ex + ey * ey;
+      const k = L ? clamp(((sx - a.x) * ex + (sy - a.y) * ey) / L, 0, 1) : 0;
+      const off = Math.max(0, Math.hypot(a.x + ex * k - sx, a.y + ey * k - sy) - P.size(bodyR, a.z));
+      const c = { d, off, z: a.z, h: 1.7 * k };
+      if (off <= (touchMode ? 18 : 6) && better(c)) best = c;
     }
-    return null;
+    for (const o of project.props) {
+      const p = fr.props[o.id];
+      if (!p) continue;
+      const H = o.shape === 'circle' ? 0.5 : 0.45, z = P(p.x, p.y, H).z;
+      const pad = (touchMode ? 10 : 3) / P.size(1, z);
+      for (const h of [H, H / 2, 0]) {
+        const w = P.at(sx, sy, h);
+        if (!w || !insideProp(o, p, w, pad)) continue;
+        const c = { o, off: 0, z, h };
+        if (better(c)) best = c;
+        break;
+      }
+    }
+    return best;
+  }
+  /** 끌기 시작점에서 지금까지 무대 위에서 움직인 거리(m) */
+  function dragDelta(sx, sy) {
+    if (drag.h == null) return { x: (sx - drag.sx) / G.scale, y: (sy - drag.sy) / G.scale };
+    const P = makeCam(S.cam, stageCv.clientWidth, stageCv.clientHeight);
+    const a = P.at(drag.sx, drag.sy, drag.h), b = P.at(sx, sy, drag.h);
+    return a && b ? { x: b.x - a.x, y: b.y - a.y } : null;
   }
   const clampPos = (p) => nearestOnDeck(p);
   function snapV(v) {
@@ -1436,16 +1483,21 @@
     if (S.view3d) {
       pinch.set(e.pointerId, { x: sx, y: sy });
       if (pinch.size === 2) {
+        if (drag && (drag.kind === 'move' || drag.kind === 'prop') && drag.moved) commit();
         const [a, b] = [...pinch.values()];
         drag = { kind: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, zoom0: S.cam.zoom, moved: true };
         return;
       }
-      drag = { kind: 'orbit', sx, sy, yaw: S.cam.yaw, pitch: S.cam.pitch, moved: false };
+    }
+    const h3 = S.view3d ? hit3D(sx, sy) : null;
+    if (S.view3d && !h3) {
+      drag = { kind: 'orbit', sx, sy, yaw: S.cam.yaw, pitch: S.cam.pitch, moved: false, add: e.shiftKey || e.ctrlKey || e.metaKey };
       stageCv.style.cursor = 'grabbing';
       return;
     }
-    const d = hitDancer(sx, sy);
-    const pr = d ? null : hitProp(sx, sy);
+    const d = h3 ? h3.d : hitDancer(sx, sy);
+    const pr = h3 ? h3.o : d ? null : hitProp(sx, sy);
+    const h = h3 ? h3.h : null; // 3D에서 집은 높이(2D면 null)
     if (pr) {
       S.sel.clear();
       S.selProp = pr.id;
@@ -1455,7 +1507,7 @@
         drag = null;
       } else {
         const pp = editPropPositions(fi);
-        drag = { kind: 'prop', fi, sx, sy, id: pr.id, moved: false, start: { ...pp[pr.id] } };
+        drag = { kind: 'prop', fi, sx, sy, h, id: pr.id, moved: false, start: { ...pp[pr.id] } };
       }
       renderDancerList();
       renderPropList();
@@ -1476,7 +1528,7 @@
         drag = null;
       } else {
         const pos = editPositions(fi);
-        drag = { kind: 'move', fi, sx, sy, moved: false, start: Object.fromEntries([...S.sel].map((id) => [id, { ...pos[id] }])) };
+        drag = { kind: 'move', fi, sx, sy, h, moved: false, start: Object.fromEntries([...S.sel].map((id) => [id, { ...pos[id] }])) };
       }
       renderDancerList();
     } else {
@@ -1488,9 +1540,9 @@
 
   stageCv.addEventListener('pointermove', (e) => {
     if (!drag) {
-      if (S.view3d) { stageCv.style.cursor = 'grab'; return; }
       const rect = stageCv.getBoundingClientRect();
       const hx = e.clientX - rect.left, hy = e.clientY - rect.top;
+      if (S.view3d) { stageCv.style.cursor = hit3D(hx, hy) ? 'move' : 'grab'; return; }
       stageCv.style.cursor = hitDancer(hx, hy) || hitProp(hx, hy) ? 'grab' : 'default';
       return;
     }
@@ -1514,12 +1566,16 @@
     }
     if (drag.kind === 'prop') {
       stageCv.style.cursor = 'grabbing';
-      let p = { x: drag.start.x + (sx - drag.sx) / G.scale, y: drag.start.y + (sy - drag.sy) / G.scale };
+      const dl = dragDelta(sx, sy);
+      if (!dl) return;
+      let p = { x: drag.start.x + dl.x, y: drag.start.y + dl.y };
       if (project.stage.snap && !e.altKey) p = { x: snapV(p.x), y: snapV(p.y) };
       fs()[drag.fi].propPos[drag.id] = { ...clampPos(p), rot: drag.start.rot || 0 };
     } else if (drag.kind === 'move') {
       stageCv.style.cursor = 'grabbing';
-      const dx = (sx - drag.sx) / G.scale, dy = (sy - drag.sy) / G.scale;
+      const dl = dragDelta(sx, sy);
+      if (!dl) return;
+      const dx = dl.x, dy = dl.y;
       const pos = fs()[drag.fi].positions;
       for (const [id, p0] of Object.entries(drag.start)) {
         let p = { x: p0.x + dx, y: p0.y + dy };
@@ -1536,6 +1592,13 @@
     if (e && e.pointerId != null) pinch.delete(e.pointerId);
     if (!drag) return;
     if (drag.kind === 'pinch') { if (pinch.size === 0) { drag = null; saveView(); } return; }
+    if (drag.kind === 'orbit' && !drag.moved && !drag.add && (S.sel.size || S.selProp)) { // 빈 곳을 톡 치면 선택 해제
+      S.sel.clear();
+      S.selProp = null;
+      renderDancerList();
+      renderPropList();
+      drawAll();
+    }
     if (drag.kind === 'orbit') { drag = null; stageCv.style.cursor = 'grab'; saveView(); return; }
     if ((drag.kind === 'move' || drag.kind === 'prop') && drag.moved) commit();
     else if (drag.kind === 'marquee') {
@@ -2668,7 +2731,7 @@
       clearTimeout(stageCv._zt);
       stageCv._zt = setTimeout(saveView, 300);
     }, { passive: false });
-    stageCv.addEventListener('dblclick', () => { if (S.view3d) { S.cam = { ...CAM_HOME }; saveView(); drawStage(); } });
+    stageCv.addEventListener('dblclick', (e) => { const q = stageCv.getBoundingClientRect(); if (S.view3d && !hit3D(e.clientX - q.left, e.clientY - q.top)) { S.cam = { ...CAM_HOME }; saveView(); drawStage(); } });
     setView3d(S.view3d, true);
     $('#speed').addEventListener('change', (e) => { S.speed = Number(e.target.value); audio.playbackRate = S.speed; });
     $('#btnZoomIn').addEventListener('click', () => zoomAt(tx(S.time), 1.4));
