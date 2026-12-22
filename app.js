@@ -642,6 +642,16 @@
     ctx.restore();
   }
 
+  /** 소품의 바닥 윤곽(m) */
+  function propOutline(pr, p) {
+    const a = ((p.rot || 0) * Math.PI) / 180;
+    const base = [];
+    if (pr.shape === 'circle') {
+      for (let i = 0; i < 20; i++) { const k = (i / 20) * Math.PI * 2; base.push([Math.cos(k) * pr.w / 2, Math.sin(k) * pr.h / 2]); }
+    } else base.push([-pr.w / 2, -pr.h / 2], [pr.w / 2, -pr.h / 2], [pr.w / 2, pr.h / 2], [-pr.w / 2, pr.h / 2]);
+    return base.map(([x, y]) => ({ x: p.x + x * Math.cos(a) - y * Math.sin(a), y: p.y + x * Math.sin(a) + y * Math.cos(a) }));
+  }
+
   function draw3D(ctx, w, h, t, o) {
     const st = project.stage;
     const W = st.width, D = st.depth, SD = st.side;
@@ -746,9 +756,10 @@
       if (fr.mode === 'f' && fr.i > 0) { fromI = fr.i - 1; toI = fr.i; }
       if (fr.mode === 't') { fromI = fr.from; toI = fr.to; }
       if (fromI >= 0) {
-        for (const d of project.dancers) {
-          const p = posOf(fromI, d.id), q = posOf(toI, d.id);
-          if (Math.hypot(q.x - p.x, q.y - p.y) < bodyR * 1.2) continue;
+        for (const d of [...project.props, ...project.dancers]) {
+          const isProp = project.props.includes(d), at = isProp ? propPosOf : posOf;
+          const p = at(fromI, d.id), q = at(toI, d.id);
+          if (Math.hypot(q.x - p.x, q.y - p.y) < (isProp ? 0.1 : bodyR * 1.2)) continue;
           const a = P(p.x, p.y, 0.01), b = P(q.x, q.y, 0.01);
           ctx.globalAlpha = 0.55;
           ctx.strokeStyle = d.color;
@@ -759,7 +770,7 @@
           if (via) { const m = P(via.x, via.y, 0.01); ctx.lineTo(m.x, m.y); }
           ctx.lineTo(b.x, b.y); ctx.stroke();
           ctx.setLineDash([3, 3]);
-          poly(ctx, floorCircle(p.x, p.y, bodyR * 0.9)); ctx.stroke();
+          poly(ctx, isProp ? propOutline(d, p).map((v) => P(v.x, v.y, 0.01)) : floorCircle(p.x, p.y, bodyR * 0.9)); ctx.stroke();
           ctx.setLineDash([]);
           ctx.globalAlpha = 1;
         }
@@ -853,12 +864,7 @@
 
     function drawProp(pr, p) {
       const H = pr.shape === 'circle' ? 0.5 : 0.45;
-      const a = ((p.rot || 0) * Math.PI) / 180;
-      const base = [];
-      if (pr.shape === 'circle') {
-        for (let i = 0; i < 20; i++) { const k = (i / 20) * Math.PI * 2; base.push([Math.cos(k) * pr.w / 2, Math.sin(k) * pr.h / 2]); }
-      } else base.push([-pr.w / 2, -pr.h / 2], [pr.w / 2, -pr.h / 2], [pr.w / 2, pr.h / 2], [-pr.w / 2, pr.h / 2]);
-      const wp = base.map(([x, y]) => ({ x: p.x + x * Math.cos(a) - y * Math.sin(a), y: p.y + x * Math.sin(a) + y * Math.cos(a) }));
+      const wp = propOutline(pr, p);
       const bot = wp.map((q) => P(q.x, q.y, 0)), topP = wp.map((q) => P(q.x, q.y, H));
       const faces = [];
       for (let i = 0; i < wp.length; i++) {
@@ -1057,20 +1063,23 @@
       if (fr.mode === 'f' && fr.i > 0) { fromI = fr.i - 1; toI = fr.i; }
       if (fr.mode === 't') { fromI = fr.from; toI = fr.to; }
       if (fromI >= 0) {
-        for (const d of project.dancers) {
-          const via = viaPoint(posOf(fromI, d.id), posOf(toI, d.id));
-          const p = toScreen(posOf(fromI, d.id));
-          const q = toScreen(posOf(toI, d.id));
+        for (const d of [...project.props, ...project.dancers]) {
+          const isProp = project.props.includes(d), at = isProp ? propPosOf : posOf;
+          const p0 = at(fromI, d.id), q0 = at(toI, d.id);
+          if (isProp && Math.hypot(q0.x - p0.x, q0.y - p0.y) < 0.1) continue; // 안 움직인 소품
+          const via = viaPoint(p0, q0);
+          const p = toScreen(p0);
+          const q = toScreen(q0);
           const m = via ? toScreen(via) : p; // 화살표 방향은 마지막 구간 기준
           const dist = Math.hypot(q.x - p.x, q.y - p.y);
           ctx.globalAlpha = 0.5;
           ctx.strokeStyle = d.color;
           ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, r * 0.8, 0, Math.PI * 2);
+          if (isProp) poly(ctx, propOutline(d, p0).map(toScreen));
+          else { ctx.beginPath(); ctx.arc(p.x, p.y, r * 0.8, 0, Math.PI * 2); }
           ctx.setLineDash([3, 3]);
           ctx.stroke();
-          if (dist > r * 1.2) {
+          if (isProp || dist > r * 1.2) {
             ctx.beginPath();
             ctx.moveTo(p.x, p.y);
             if (via) ctx.lineTo(m.x, m.y);
@@ -1079,7 +1088,12 @@
             ctx.stroke();
             ctx.setLineDash([]);
             const ang = Math.atan2(q.y - m.y, q.x - m.x);
-            const tip = { x: q.x - Math.cos(ang) * (r + 3), y: q.y - Math.sin(ang) * (r + 3) };
+            let edge = r; // 화살표 끝이 닿을 가장자리까지의 거리
+            if (isProp) {
+              const la = ang - ((q0.rot || 0) * Math.PI) / 180;
+              edge = Math.min(d.w / 2 / Math.max(1e-6, Math.abs(Math.cos(la))), d.h / 2 / Math.max(1e-6, Math.abs(Math.sin(la)))) * G.scale;
+            }
+            const tip = { x: q.x - Math.cos(ang) * (edge + 3), y: q.y - Math.sin(ang) * (edge + 3) };
             ctx.beginPath();
             ctx.moveTo(tip.x, tip.y);
             ctx.lineTo(tip.x - Math.cos(ang - 0.45) * 9, tip.y - Math.sin(ang - 0.45) * 9);
@@ -1769,7 +1783,8 @@
 
   /* ---------- 위치 도구 ---------- */
   function targets() {
-    return S.sel.size ? project.dancers.filter((d) => S.sel.has(d.id)) : project.dancers.slice();
+    if (!S.sel.size && !S.selP.size) return project.dancers.slice();
+    return [...project.dancers.filter((d) => S.sel.has(d.id)), ...project.props.filter((o) => S.selP.has(o.id))];
   }
   function centroid(pos, ds) {
     const c = { x: 0, y: 0 };
@@ -1780,18 +1795,24 @@
   function applyTool(tool) {
     const fi = editIdx();
     if (fi < 0) { toast(S.playing ? '재생을 멈추고 쓰세요' : '대형 블록 위에서만 쓸 수 있습니다'); return; }
-    const pos = editPositions(fi);
+    // 고른 댄서와 소품을 한데 모아 다룸(아무것도 안 골랐으면 댄서 모두)
+    const posD = editPositions(fi), posP = editPropPositions(fi);
     const ds = targets();
     if (!ds.length) { toast('댄서가 없습니다'); return; }
-    const all = ds.length === project.dancers.length;
+    const isProp = (d) => project.props.includes(d);
+    const all = project.dancers.length > 0 && project.dancers.every((d) => ds.includes(d));
+    const pos = {};
+    for (const d of ds) pos[d.id] = { ...(isProp(d) ? posP : posD)[d.id] };
+    const turn = (d, fn) => { if (isProp(d)) pos[d.id].rot = fn(pos[d.id].rot || 0); };
     const c = centroid(pos, ds);
-    const set = (d, p) => { pos[d.id] = clampPos(p); };
+    const set = (d, p) => { pos[d.id] = { ...pos[d.id], ...clampPos(p) }; };
+    const place = (d, p) => { pos[d.id] = { ...pos[d.id], x: p.x, y: p.y }; };
     switch (tool) {
       case 'swap': {
-        if (ds.length !== 2 || !S.sel.size) { toast('두 사람을 골라 주세요 (Shift+클릭)'); return; }
+        if (ds.length !== 2 || !(S.sel.size + S.selP.size)) { toast('자리를 바꿀 둘을 골라 주세요 (Shift+클릭)'); return; }
         const a = { ...pos[ds[0].id] };
-        pos[ds[0].id] = { ...pos[ds[1].id] };
-        pos[ds[1].id] = a;
+        place(ds[0], pos[ds[1].id]);
+        place(ds[1], a);
         break;
       }
       case 'rotate': {
@@ -1800,11 +1821,13 @@
           const p = pos[d.id];
           const dx = p.x - c.x, dy = p.y - c.y;
           set(d, { x: c.x + dx * Math.cos(ang) - dy * Math.sin(ang), y: c.y + dx * Math.sin(ang) + dy * Math.cos(ang) });
+          turn(d, (a) => a + 15); // 소품은 방향도 함께 돎
         }
         break;
       }
       case 'expand':
       case 'shrink': {
+        if (ds.length < 2) { toast('둘 이상 골라야 간격을 바꿀 수 있습니다'); return; }
         const k = tool === 'expand' ? 1.15 : 1 / 1.15;
         for (const d of ds) {
           const p = pos[d.id];
@@ -1814,12 +1837,12 @@
       }
       case 'flipH': {
         const cx = all ? 0 : c.x;
-        for (const d of ds) set(d, { x: 2 * cx - pos[d.id].x, y: pos[d.id].y });
+        for (const d of ds) { set(d, { x: 2 * cx - pos[d.id].x, y: pos[d.id].y }); turn(d, (a) => -a); }
         break;
       }
       case 'flipV': {
         const cy = all ? 0 : c.y;
-        for (const d of ds) set(d, { x: pos[d.id].x, y: 2 * cy - pos[d.id].y });
+        for (const d of ds) { set(d, { x: pos[d.id].x, y: 2 * cy - pos[d.id].y }); turn(d, (a) => -a); }
         break;
       }
       case 'snap':
@@ -1830,16 +1853,16 @@
         break;
       case 'cw':
       case 'ccw': {
-        if (ds.length < 2) { toast('두 사람 이상이 필요합니다'); return; }
+        if (ds.length < 2) { toast('둘 이상 필요합니다'); return; }
         const sorted = ds.slice().sort((a, b) =>
           Math.atan2(pos[a.id].y - c.y, pos[a.id].x - c.x) - Math.atan2(pos[b.id].y - c.y, pos[b.id].x - c.x));
         const old = sorted.map((d) => ({ ...pos[d.id] }));
         const n = sorted.length;
-        sorted.forEach((d, i) => { pos[d.id] = old[tool === 'cw' ? (i + 1) % n : (i - 1 + n) % n]; });
+        sorted.forEach((d, i) => { place(d, old[tool === 'cw' ? (i + 1) % n : (i - 1 + n) % n]); });
         break;
       }
       case 'copy':
-        S.clipboard = Object.fromEntries(project.dancers.map((d) => [d.id, { ...pos[d.id] }]));
+        S.clipboard = Object.fromEntries([...Object.entries(posD), ...Object.entries(posP)].map(([id, p]) => [id, { ...p }]));
         toast(`"${fs()[fi].name}" 위치를 복사했습니다`);
         updateToolState();
         return;
@@ -1850,6 +1873,7 @@
       }
       default: return;
     }
+    for (const d of ds) (isProp(d) ? posP : posD)[d.id] = pos[d.id];
     commit();
   }
 
@@ -1973,7 +1997,7 @@
     for (const o of project.props) {
       const li = document.createElement('li');
       li.className = S.selP.has(o.id) ? 'sel' : '';
-      const rot = fi >= 0 ? Math.round(propPosOf(fi, o.id).rot || 0) : 0;
+      const rot = fi >= 0 ? Math.round((((propPosOf(fi, o.id).rot || 0) % 360) + 360) % 360) : 0;
       li.innerHTML = `
         <div class="head">
           <input type="color" value="${esc(o.color)}" title="색">
