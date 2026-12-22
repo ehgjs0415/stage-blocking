@@ -61,7 +61,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tabs { display: flex; border-bottom: 1px solid var(--line); }
 .tab { flex: 1; background: none; border: none; padding: 10px 0; cursor: pointer; color: var(--muted); border-bottom: 2px solid transparent; }
 .tab.active { color: var(--text); border-bottom-color: var(--accent); }
-.tab-page { display: none; padding: 12px; overflow-y: auto; flex: 1; }
+.tab-page { display: none; padding: 12px; overflow-y: auto; overflow-x: hidden; flex: 1; }
 .tab-page.active { display: block; }
 .tab-page label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
 .tab-page label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
@@ -106,6 +106,16 @@ input[type=color] { width: 36px; height: 34px; padding: 2px; border: 1px solid v
 .prop-list .head input[type=text] { flex: 1; min-width: 0; }
 .prop-list .dims { display: flex; gap: 4px; align-items: center; font-size: 12px; color: var(--muted); }
 .prop-list .dims input { width: 56px; }
+.slide { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.slide input[type=range] { flex: 1; min-width: 0; width: 0; margin: 0; }
+.slide span { flex-shrink: 0; }
+.slide select { flex: 1; min-width: 0; width: 0; }
+.slide b { width: 40px; text-align: right; font-weight: 600; color: var(--text); }
+.moods { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+.moods .btn { display: flex; align-items: center; gap: 8px; }
+.moods .btn.on { border-color: var(--accent); }
+.moods i { width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0; box-shadow: 0 0 0 1px var(--line); }
+#tab-lights .where { font-size: 13px; color: var(--accent); margin: 8px 0; }
 .comment-list textarea { width: 100%; }
 .comment-list .meta { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); margin-top: 6px; }
 .comment-list .meta input { width: 64px; }

@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=16">
+<link rel="stylesheet" href="style.css?v=17">
 </head>
 <body>
 <div id="app">
@@ -37,6 +37,7 @@
         <button class="tab active" data-tab="dancers" role="tab">댄서</button>
         <button class="tab" data-tab="formation" role="tab">대형</button>
         <button class="tab" data-tab="props" role="tab">소품</button>
+        <button class="tab" data-tab="lights" role="tab">조명</button>
         <button class="tab" data-tab="comments" role="tab">코멘트</button>
         <button class="tab" data-tab="stage" role="tab">무대</button>
       </nav>
@@ -88,6 +89,22 @@
         </div>
         <ul class="prop-list" id="propList"></ul>
         <p class="hint">소품도 대형마다 자리를 따로 가집니다. 무대에서 끌어 옮기면 지금 대형에만 바뀌고, 재생하면 대형 사이에서 함께 움직입니다. 소품을 고르고 아래 도구(회전, 넓히기 등)를 누르면 소품에도 적용됩니다.</p>
+      </section>
+
+      <section class="tab-page" id="tab-lights">
+        <label class="check"><input id="lOn" type="checkbox"> 조명 켜기</label>
+        <p class="hint">켜면 대형마다 조명을 따로 정할 수 있고, 재생하면 대형 사이에서 부드럽게 바뀝니다. 저장한 영상에도 나옵니다.</p>
+        <div id="lightFields" hidden>
+          <p class="where" id="lWhere"></p>
+          <h4>전체 조명</h4>
+          <div class="moods" id="lMoods"></div>
+          <div class="slide"><input type="color" id="lWashColor" class="need-f" title="전체 조명 색"><input type="range" id="lWashLevel" class="need-f" min="0" max="100" aria-label="전체 조명 밝기"><b id="lWashPct"></b></div>
+          <h4>핀 조명</h4>
+          <button class="btn primary block need-f" id="btnAddLight">핀 조명 추가</button>
+          <ul class="prop-list" id="lightList"></ul>
+          <button class="btn block need-f" id="btnLightAll">이 대형의 조명을 모든 대형에 적용</button>
+          <p class="hint">댄서를 먼저 고르고 추가하면 그 댄서를 따라갑니다. 고정한 조명은 이 탭을 연 채 무대의 마름모를 끌어 옮깁니다. 끄고 싶은 대형에서는 밝기를 0으로 두세요. 편집할 때는 어두워도 댄서가 보이게 조금 밝게 나오고, 재생과 영상에서는 정한 밝기대로 나옵니다.</p>
+        </div>
       </section>
 
       <section class="tab-page" id="tab-comments">
@@ -243,6 +260,7 @@
       <li>블록 사이의 가늘어지는 구간이 <b>이동 시간</b>입니다. 재생하면 이 구간에서 다음 대형으로 움직입니다.</li>
       <li><b>♪ 음악</b>으로 노래 파일을 넣으면 파형이 보이고, 음악과 함께 재생됩니다.</li>
       <li><b>소품</b> 탭에서 의자·책상 같은 물체를 넣습니다. 소품도 대형마다 자리가 따로 있어서, 재생하면 대형 사이에서 함께 움직입니다.</li>
+      <li><b>조명</b> 탭에서 조명을 켜면 대형마다 전체 조명의 색과 밝기, 핀 조명을 정합니다. 핀 조명은 자리를 고정하거나 댄서를 따라가게 할 수 있고, 3D에서는 빛줄기도 보입니다.</li>
       <li><b>💬 코멘트</b>는 지금 시간에 메모를 붙입니다. 재생하면 정한 시간 동안 무대 아래에 뜹니다. 대형 탭의 메모도 재생 중에 함께 보입니다.</li>
       <li><b>고스트</b>를 켜면 이전·다음 대형의 자리가 흐린 동그라미로 보입니다(점선 = 이전, 채운 것 = 다음). 다음 자리를 보면서 지금 대형을 잡을 때 씁니다. 단축키 G.</li>
       <li>무대 오른쪽 위 <b>3D</b>를 누르면 입체로 봅니다. 댄서나 소품을 끌면 옮겨지고, 빈 곳을 끌면 화면이 돌아갑니다. 휠이나 두 손가락으로 확대하고, 빈 곳을 두 번 누르면 정면으로 돌아옵니다. <b>여러 명</b>을 누르거나 Shift를 누른 채 빈 곳을 끌면 네모로 댄서와 소품을 함께 고릅니다. 단축키 3.</li>
@@ -255,6 +273,6 @@
     <form method="dialog"><button class="btn primary">닫기</button></form>
   </dialog>
 </div>
-<script src="app.js?v=31"></script>
+<script src="app.js?v=32"></script>
 </body>
 </html>

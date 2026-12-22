@@ -17,6 +17,17 @@
     return `${String(m).padStart(2, '0')}:${s.toFixed(1).padStart(4, '0')}`;
   };
 
+  /* ---------- 조명 기본값 ---------- */
+  const WASH0 = { color: '#ffffff', level: 0.5 };
+  const LIGHT0 = { x: 0, y: 0, r: 1.5, level: 0.9, color: '#fff3d6', follow: '' };
+  const LIGHT_FROM = { top: '바로 위에서', front: '객석 쪽에서', back: '무대 뒤에서' };
+  const hexOr = (v, d) => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : d);
+  const unit = (v, d) => (Number.isFinite(Number(v)) && v !== null ? clamp(Number(v), 0, 1) : d);
+  const cleanLight = (l) => ({
+    x: Number(l.x) || 0, y: Number(l.y) || 0, r: clamp(Number(l.r) || LIGHT0.r, 0.4, 8),
+    level: unit(l.level, LIGHT0.level), color: hexOr(l.color, LIGHT0.color), follow: String(l.follow || ''),
+  });
+
   /* ---------- 작품 데이터 ---------- */
   function defaultProject() {
     const dancers = [
@@ -27,9 +38,10 @@
     const pos = (xy) => Object.fromEntries(dancers.map((d, i) => [d.id, { x: xy[i][0], y: xy[i][1] }]));
     return {
       name: '새 작품',
-      stage: { width: 10, depth: 7, side: 1.5, grid: 1, snap: true, names: true, dot: 0.5, shape: 'rect', extW: 3, extL: 4, cut: 0, high: 1, truss: false, rig: 'school', wedge: true },
+      stage: { width: 10, depth: 7, side: 1.5, grid: 1, snap: true, names: true, dot: 0.5, shape: 'rect', extW: 3, extL: 4, cut: 0, high: 1, truss: false, rig: 'school', wedge: true, lit: false },
       dancers,
       props: [],
+      lights: [],
       comments: [],
       formations: [
         { id: uid(), name: '대형 1', start: 0, dur: 4, note: '', positions: pos([[-2, 0], [0, 0], [2, 0]]), propPos: {} },
@@ -49,6 +61,7 @@
     if (stage.shape !== 't') stage.shape = 'rect';
     if (!['festival', 'hall'].includes(stage.rig)) stage.rig = 'school';
     stage.wedge = stage.wedge !== false;
+    stage.lit = !!stage.lit;
     // 철골 설정이 생기기 전에 만든 T자 작품은 켠 것으로 봄
     stage.truss = p.stage && p.stage.truss !== undefined ? !!p.stage.truss : stage.shape === 't';
     const dancers = Array.isArray(p.dancers)
@@ -63,6 +76,8 @@
         note: String(f.note || ''),
         positions: typeof f.positions === 'object' && f.positions ? f.positions : {},
         propPos: typeof f.propPos === 'object' && f.propPos ? f.propPos : {},
+        lights: Object.fromEntries(Object.entries(f.lights && typeof f.lights === 'object' ? f.lights : {}).filter(([, l]) => l).map(([id, l]) => [id, cleanLight(l)])),
+        ...(f.wash ? { wash: { color: hexOr(f.wash.color, WASH0.color), level: unit(f.wash.level, WASH0.level) } } : {}),
       }))
       : [];
     if (!formations.length) formations = def.formations.map((f) => ({ ...f, positions: {}, propPos: {} }));
@@ -84,7 +99,10 @@
         text: String(c.text || ''),
       }))
       : [];
-    return { name: String(p.name || '새 작품'), stage, dancers, props, comments, formations };
+    const lights = Array.isArray(p.lights)
+      ? p.lights.filter((l) => l && l.id).map((l) => ({ id: String(l.id), name: String(l.name || '핀 조명'), from: LIGHT_FROM[l.from] ? l.from : 'top' }))
+      : [];
+    return { name: String(p.name || '새 작품'), stage, dancers, props, lights, comments, formations };
   }
 
   function loadProject() {
@@ -107,6 +125,8 @@
     lastTs: 0,
     sel: new Set(),
     selP: new Set(), // 고른 소품
+    selL: null, // 고른 핀 조명
+    tab: 'dancers',
     selComment: null,
     selF: null,
     clipboard: null,
@@ -161,6 +181,7 @@
     const ids = new Set(project.dancers.map((d) => d.id));
     for (const id of [...S.sel]) if (!ids.has(id)) S.sel.delete(id);
     for (const id of [...S.selP]) if (!project.props.some((o) => o.id === id)) S.selP.delete(id);
+    if (!project.lights.some((l) => l.id === S.selL)) S.selL = null;
     if (!project.comments.some((c) => c.id === S.selComment)) S.selComment = null;
     if (!project.formations.some((f) => f.id === S.selF)) S.selF = null;
     syncSelF();
@@ -203,6 +224,41 @@
     for (let i = fi; i >= 0; i--) if (list[i] && list[i].propPos && list[i].propPos[id]) return list[i].propPos[id];
     for (let i = fi + 1; i < list.length; i++) if (list[i].propPos && list[i].propPos[id]) return list[i].propPos[id];
     return { x: 0, y: project.stage.depth / 2 - 1, rot: 0 };
+  }
+
+  /** 대형 fi 의 조명(없으면 앞뒤 대형에서 빌려 옴) */
+  function borrow(fi, get, none) {
+    const list = fs();
+    for (let i = fi; i >= 0; i--) { const v = list[i] && get(list[i]); if (v) return v; }
+    for (let i = fi + 1; i < list.length; i++) { const v = get(list[i]); if (v) return v; }
+    return none;
+  }
+  const washOf = (fi) => borrow(fi, (f) => f.wash, WASH0);
+  const lightOf = (fi, id) => borrow(fi, (f) => f.lights && f.lights[id], LIGHT0);
+  const rgbOf = (hex) => { const n = parseInt(hexOr(hex, '#ffffff').slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+  /** 시간 t 의 조명. fr 은 같은 시간의 댄서 자리(따라가는 조명에 씀) */
+  function lightsAt(fr) {
+    const two = fr.mode === 't';
+    const i = two ? fr.from : fr.i, j = two ? fr.to : fr.i, k = two ? fr.k : 0;
+    const mix = (a, b) => a + (b - a) * k;
+    const mixC = (a, b) => { const p = rgbOf(a), q = rgbOf(b); return p.map((v, n) => mix(v, q[n])); };
+    const w0 = washOf(i), w1 = washOf(j);
+    const at = (l) => (l.follow && fr.pos[l.follow]) || l;
+    return {
+      wash: { rgb: mixC(w0.color, w1.color), level: mix(w0.level, w1.level) },
+      spots: project.lights.map((o) => {
+        const a = lightOf(i, o.id), b = lightOf(j, o.id), p = at(a), q = at(b);
+        return { id: o.id, name: o.name, from: o.from, x: mix(p.x, q.x), y: mix(p.y, q.y), r: mix(a.r, b.r), level: mix(a.level, b.level), rgb: mixC(a.color, b.color), follow: !!(a.follow && fr.pos[a.follow]) };
+      }),
+    };
+  }
+  /** 편집할 대형의 조명 표(빠진 것은 채워 넣음) */
+  function editLights(fi) {
+    const f = fs()[fi];
+    if (!f.wash) f.wash = { ...washOf(fi) };
+    if (!f.lights) f.lights = {};
+    for (const o of project.lights) if (!f.lights[o.id]) f.lights[o.id] = { ...lightOf(fi, o.id) };
+    return f;
   }
 
   /** 시간 t 의 모든 댄서·소품 위치와 구간 정보 */
@@ -776,6 +832,127 @@
     ctx.restore();
   }
 
+  /* ---------- 조명 그리기 ---------- */
+  const rgba = (c, a) => `rgba(${Math.round(c[0])}, ${Math.round(c[1])}, ${Math.round(c[2])}, ${a})`;
+  /** 조명을 끈 작품이면 null. edit: 편집 중이면 어두워도 사람이 보이게 함 */
+  function lighting(fr, edit) {
+    if (!project.stage.lit || fr.mode === 'none') return null;
+    const L = lightsAt(fr);
+    L.min = edit ? 0.38 : 0.07;
+    L.dim = (1 - L.wash.level) * (edit ? 0.55 : 0.88);
+    /** 자리 (x, y) 에 선 물체의 색 */
+    L.tint = (hex, p) => {
+      if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return hex;
+      const sum = L.wash.rgb.map((c) => (c / 255) * L.wash.level);
+      for (const s of L.spots) {
+        const d = Math.hypot(p.x - s.x, p.y - s.y) / s.r;
+        const f = clamp((1.15 - d) / 0.45, 0, 1) * s.level;
+        for (let n = 0; n < 3; n++) sum[n] += (s.rgb[n] / 255) * f;
+      }
+      const avg = (sum[0] + sum[1] + sum[2]) / 3;
+      const own = rgbOf(hex);
+      // 조명 색을 다 입히면 누가 누군지 알기 어려워서 65%만 입힘
+      return '#' + own.map((c, n) => Math.round(c * clamp(L.min + (1 - L.min) * (avg * 0.35 + sum[n] * 0.65), 0, 1)).toString(16).padStart(2, '0')).join('');
+    };
+    return L;
+  }
+  /** 핀 조명을 끌 수 있는 상태인지(조명 탭을 열고 멈춰 있을 때) */
+  const lightEditing = () => project.stage.lit && S.tab === 'lights' && editIdx() >= 0;
+  /** 조명 손잡이의 화면 자리. 따라가는 조명은 댄서를 끌면 되므로 뺌 */
+  function lightHandles() {
+    if (!lightEditing()) return [];
+    const P = S.view3d ? makeCam(S.cam, stageCv.clientWidth, stageCv.clientHeight) : null;
+    return lightsAt(frameAt(S.time)).spots.filter((s) => !s.follow).map((s) => ({ s, p: P ? P(s.x, s.y, 0) : toScreen(s) }));
+  }
+  function drawLightHandles(ctx) {
+    for (const { s, p } of lightHandles()) {
+      const on = s.id === S.selL;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y - 9); ctx.lineTo(p.x + 9, p.y); ctx.lineTo(p.x, p.y + 9); ctx.lineTo(p.x - 9, p.y);
+      ctx.closePath();
+      ctx.fillStyle = rgba(s.rgb, 1);
+      ctx.fill();
+      ctx.strokeStyle = on ? '#ffffff' : '#111418';
+      ctx.lineWidth = on ? 3 : 2;
+      ctx.stroke();
+      ctx.font = '600 11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(17, 20, 24, .85)';
+      ctx.strokeText(s.name, p.x, p.y - 12);
+      ctx.fillStyle = '#fde68a';
+      ctx.fillText(s.name, p.x, p.y - 12);
+      ctx.restore();
+    }
+  }
+  function hitLight(sx, sy) {
+    let best = null, bd = touchMode ? 24 : 13;
+    for (const { s, p } of lightHandles()) {
+      const d = Math.hypot(p.x - sx, p.y - sy);
+      if (d <= bd) { bd = d; best = s; }
+    }
+    return best;
+  }
+  /** 점들을 감싸는 볼록한 테두리 */
+  function hull(pts) {
+    const a = pts.slice().sort((p, q) => p.x - q.x || p.y - q.y);
+    const half = (list) => {
+      const out = [];
+      for (const p of list) {
+        while (out.length > 1) {
+          const m = out[out.length - 1], n = out[out.length - 2];
+          if ((m.x - n.x) * (p.y - n.y) - (m.y - n.y) * (p.x - n.x) > 0) break;
+          out.pop();
+        }
+        out.push(p);
+      }
+      out.pop();
+      return out;
+    };
+    return [...half(a), ...half(a.slice().reverse())];
+  }
+  /** 3D: 어둡게 한 뒤 바닥의 빛과 빛줄기를 더함 */
+  function drawLight3D(ctx, w, h, P, L, edge) {
+    const dk = deck();
+    const ring = (s, k) => {
+      const out = [];
+      for (let i = 0; i < 28; i++) { const a = (i / 28) * Math.PI * 2; out.push(P(s.x + Math.cos(a) * s.r * k, s.y + Math.sin(a) * s.r * k, 0)); }
+      return out;
+    };
+    ctx.save();
+    ctx.fillStyle = `rgba(4, 6, 9, ${L.dim})`;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = rgba(L.wash.rgb, 0.05 * L.wash.level);
+    ctx.fillRect(0, 0, w, h);
+    ctx.save();
+    poly(ctx, edge.map((p) => P(p.x, p.y, 0)));
+    ctx.clip();
+    ctx.fillStyle = rgba(L.wash.rgb, 0.2 * L.wash.level);
+    ctx.fillRect(0, 0, w, h);
+    for (const s of L.spots) {
+      if (s.level < 0.01) continue;
+      ctx.fillStyle = rgba(s.rgb, 0.042 * s.level);
+      for (let k = 1.12; k > 0.5; k -= k > 0.85 ? 0.03 : 0.1) { poly(ctx, ring(s, k)); ctx.fill(); } // 가장자리로 갈수록 옅게
+    }
+    ctx.restore();
+    // 빛줄기
+    for (const s of L.spots) {
+      if (s.level < 0.01) continue;
+      const src = s.from === 'top' ? P(s.x, s.y, 5.6) : s.from === 'back' ? P(s.x * 0.9, dk.hd - 0.2, 5.4) : P(s.x * 0.5, -dk.hd - dk.ext - 5, 11);
+      const c = P(s.x, s.y, 0);
+      if (src.z < 1) continue;
+      const g = ctx.createLinearGradient(src.x, src.y, c.x, c.y + 0.01);
+      g.addColorStop(0, rgba(s.rgb, 0.22 * s.level));
+      g.addColorStop(1, rgba(s.rgb, 0.03 * s.level));
+      ctx.fillStyle = g;
+      for (const k of [1, 0.7]) { poly(ctx, hull([src, ...ring(s, k)])); ctx.fill(); }
+    }
+    ctx.restore();
+  }
+
   /** 소품의 바닥 윤곽(m) */
   function propOutline(pr, p) {
     const a = ((p.rot || 0) * Math.PI) / 180;
@@ -884,6 +1061,10 @@
       return pts;
     };
 
+    const Lt = lighting(fr, o.live && !S.playing);
+    if (Lt) drawLight3D(ctx, w, h, P, Lt, edge);
+    const tone = (hex, p) => (Lt ? Lt.tint(hex, p) : hex);
+
     // 동선(바닥에 그림)
     if (o.paths) {
       let fromI = -1, toI = -1;
@@ -948,12 +1129,13 @@
       }
       ctx.save();
       ctx.lineWidth = 1;
-      ctx.strokeStyle = '#8b98a8';
-      for (const f of faces) { poly(ctx, f.pts); ctx.fillStyle = f.color; ctx.fill(); ctx.stroke(); }
+      ctx.strokeStyle = tone('#8b98a8', m);
+      for (const f of faces) { poly(ctx, f.pts); ctx.fillStyle = tone(f.color, m); ctx.fill(); ctx.stroke(); }
       ctx.restore();
     }
 
     function drawFigure(d, p, alpha, ghostKind) {
+      const col = ghostKind ? d.color : tone(d.color, p);
       ctx.save();
       ctx.globalAlpha = alpha;
       // 그림자
@@ -975,9 +1157,9 @@
       const hr = Math.max(3, P.size(bodyR * 0.55, head.z));
       // 몸통(아래가 넓은 기둥)
       const g = ctx.createLinearGradient(base.x - bw, 0, base.x + bw, 0);
-      g.addColorStop(0, shade(d.color, -0.35));
-      g.addColorStop(0.45, d.color);
-      g.addColorStop(1, shade(d.color, -0.5));
+      g.addColorStop(0, shade(col, -0.35));
+      g.addColorStop(0.45, col);
+      g.addColorStop(1, shade(col, -0.5));
       ctx.beginPath();
       ctx.moveTo(base.x - bw, base.y);
       ctx.lineTo(top.x - tw, top.y);
@@ -989,8 +1171,8 @@
       ctx.fill();
       // 머리
       const hg = ctx.createRadialGradient(head.x - hr * 0.35, head.y - hr * 0.35, hr * 0.1, head.x, head.y, hr);
-      hg.addColorStop(0, shade(d.color, 0.45));
-      hg.addColorStop(1, shade(d.color, -0.25));
+      hg.addColorStop(0, shade(col, Lt ? 0.2 : 0.45));
+      hg.addColorStop(1, shade(col, -0.25));
       ctx.beginPath();
       ctx.arc(head.x, head.y, hr, 0, Math.PI * 2);
       ctx.fillStyle = hg;
@@ -1018,6 +1200,7 @@
     }
 
     function drawProp(pr, p) {
+      const col = tone(pr.color, p);
       const H = pr.shape === 'circle' ? 0.5 : 0.45;
       const wp = propOutline(pr, p);
       const bot = wp.map((q) => P(q.x, q.y, 0)), topP = wp.map((q) => P(q.x, q.y, H));
@@ -1031,11 +1214,11 @@
       ctx.globalAlpha = 0.92;
       for (const f of faces) {
         poly(ctx, f.pts);
-        ctx.fillStyle = shade(pr.color, f.lit ? -0.35 : -0.5);
+        ctx.fillStyle = shade(col, f.lit ? -0.35 : -0.5);
         ctx.fill();
       }
       poly(ctx, topP);
-      ctx.fillStyle = pr.color;
+      ctx.fillStyle = col;
       ctx.fill();
       if (o.live && S.selP.has(pr.id)) {
         ctx.strokeStyle = '#ffffff';
@@ -1084,6 +1267,7 @@
     if (v ? v.view3d : S.view3d) {
       const fr3 = draw3D(ctx, w, h, t, v ? { paths: v.paths, ghost: v.ghost, cam: v.cam || S.cam } : { paths: S.showPaths, ghost: S.ghost, cam: S.cam, live: true });
       if (v) return fr3;
+      drawLightHandles(ctx);
       drawMarquee(ctx);
       updateBadge(fr3);
       updateCommentOverlay(fr3);
@@ -1183,6 +1367,29 @@
     const fr = frameAt(t);
     const r = dotR();
     const live = !v;
+    const Lt = lighting(fr, live && !S.playing);
+    const tone = (hex, p) => (Lt ? Lt.tint(hex, p) : hex);
+    if (Lt) { // 바닥의 빛
+      ctx.save();
+      outline();
+      ctx.clip();
+      ctx.fillStyle = `rgba(4, 6, 9, ${Lt.dim})`;
+      ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = rgba(Lt.wash.rgb, 0.22 * Lt.wash.level);
+      ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      for (const s of Lt.spots) {
+        if (s.level < 0.01) continue;
+        const q = toScreen(s), rad = s.r * 1.12 * G.scale;
+        const g = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, rad);
+        g.addColorStop(0, rgba(s.rgb, 0.5 * s.level));
+        g.addColorStop(0.75, rgba(s.rgb, 0.36 * s.level));
+        g.addColorStop(1, rgba(s.rgb, 0));
+        ctx.fillStyle = g;
+        ctx.fillRect(q.x - rad, q.y - rad, rad * 2, rad * 2);
+      }
+      ctx.restore();
+    }
 
     // 소품
     for (const o of project.props) {
@@ -1194,7 +1401,7 @@
       ctx.translate(c0.x, c0.y);
       ctx.rotate(((p.rot || 0) * Math.PI) / 180);
       ctx.globalAlpha = 0.85;
-      ctx.fillStyle = o.color;
+      ctx.fillStyle = tone(o.color, p);
       if (o.shape === 'circle') {
         ctx.beginPath();
         ctx.ellipse(0, 0, pw / 2, ph / 2, 0, 0, Math.PI * 2);
@@ -1308,13 +1515,13 @@
 
     // 댄서
     for (const d of project.dancers) {
-      const p = toScreen(fr.pos[d.id] || { x: 0, y: 0 });
+      const at = fr.pos[d.id] || { x: 0, y: 0 }, p = toScreen(at), col = tone(d.color, at);
       ctx.save();
-      ctx.shadowColor = d.color;
+      ctx.shadowColor = col;
       ctx.shadowBlur = 12;
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = d.color;
+      ctx.fillStyle = col;
       ctx.fill();
       ctx.restore();
       if (live && S.sel.has(d.id)) {
@@ -1338,6 +1545,7 @@
 
     if (v) { G = savedG; return fr; }
 
+    drawLightHandles(ctx);
     drawMarquee(ctx);
 
     updateBadge(fr);
@@ -1441,6 +1649,13 @@
       ctx.fillStyle = on ? 'rgba(45, 212, 191, .78)' : 'rgba(45, 212, 191, .42)';
       ctx.fill();
       if (on) { ctx.strokeStyle = '#ccfbf1'; ctx.lineWidth = 1.5; ctx.stroke(); }
+      if (project.stage.lit) { // 이 대형의 전체 조명 색과 밝기
+        const ws = washOf(list.indexOf(f));
+        ctx.fillStyle = '#0d1014';
+        ctx.fillRect(x0 + 5, mid + bandH / 2 - 7, Math.max(0, x1 - x0 - 14), 4);
+        ctx.fillStyle = rgba(rgbOf(ws.color), 0.15 + 0.85 * ws.level);
+        ctx.fillRect(x0 + 5, mid + bandH / 2 - 7, Math.max(0, x1 - x0 - 14), 4);
+      }
       // 길이 손잡이
       ctx.fillStyle = on ? '#ccfbf1' : 'rgba(204, 251, 241, .5)';
       ctx.fillRect(x1 - 4, mid - 8, 2, 16);
@@ -1522,6 +1737,7 @@
     drawTimeline();
     $('#timeLabel').textContent = fmtTime(S.time);
     updateToolState();
+    if (lightUiFi !== editIdx()) renderLights(); // 이동 구간에 들어가거나 나오면 조명 탭도 바꿈
   }
 
   /* ---------- 재생 ---------- */
@@ -1676,12 +1892,22 @@
     if (S.view3d) {
       pinch.set(e.pointerId, { x: sx, y: sy });
       if (pinch.size === 2) {
-        if (drag && drag.kind === 'move' && drag.moved) commit();
+        if (drag && (drag.kind === 'move' || drag.kind === 'light') && drag.moved) commit();
         marquee = null;
         const [a, b] = [...pinch.values()];
         drag = { kind: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, zoom0: S.cam.zoom, moved: true };
         return;
       }
+    }
+    const lt = hitLight(sx, sy);
+    if (lt) {
+      const fi = editIdx();
+      const l = editLights(fi).lights[lt.id];
+      S.selL = lt.id;
+      drag = { kind: 'light', id: lt.id, fi, sx, sy, h: S.view3d ? 0 : null, moved: false, start: { x: l.x, y: l.y } };
+      renderLights();
+      drawAll();
+      return;
     }
     const h3 = S.view3d ? hit3D(sx, sy) : null;
     const multi = e.shiftKey || e.ctrlKey || e.metaKey;
@@ -1726,6 +1952,7 @@
     if (!drag) {
       const rect = stageCv.getBoundingClientRect();
       const hx = e.clientX - rect.left, hy = e.clientY - rect.top;
+      if (hitLight(hx, hy)) { stageCv.style.cursor = 'move'; return; }
       if (S.view3d) { stageCv.style.cursor = hit3D(hx, hy) ? 'move' : pick3d || e.shiftKey ? 'crosshair' : 'grab'; return; }
       stageCv.style.cursor = hitDancer(hx, hy) || hitProp(hx, hy) ? 'grab' : 'default';
       return;
@@ -1745,6 +1972,13 @@
     if (drag.kind === 'orbit') {
       S.cam.yaw = drag.yaw - (sx - drag.sx) * 0.008;
       S.cam.pitch = clamp(drag.pitch + (sy - drag.sy) * 0.006, 0.12, 1.45);
+      drawStage();
+      return;
+    }
+    if (drag.kind === 'light') {
+      const dl = dragDelta(sx, sy);
+      if (!dl) return;
+      Object.assign(fs()[drag.fi].lights[drag.id], clampPos({ x: drag.start.x + dl.x, y: drag.start.y + dl.y }));
       drawStage();
       return;
     }
@@ -1783,7 +2017,7 @@
       drawAll();
     }
     if (drag.kind === 'orbit') { drag = null; stageCv.style.cursor = 'grab'; saveView(); return; }
-    if (drag.kind === 'move' && drag.moved) commit();
+    if ((drag.kind === 'move' || drag.kind === 'light') && drag.moved) commit();
     else if (drag.kind === 'move' && drag.unpick) { drag.unpick(); renderDancerList(); renderPropList(); }
     else if (drag.kind === 'marquee') {
       if (drag.moved && marquee) {
@@ -2263,6 +2497,123 @@
   }
 
   /* ---------- 대형 ---------- */
+  /* ---------- 조명 탭 ---------- */
+  const MOODS = [
+    ['밝게', '#ffffff', 1], ['보통', '#ffffff', 0.5], ['따뜻하게', '#ffb066', 0.6], ['차갑게', '#5aa2ff', 0.55],
+    ['붉게', '#ff3b4e', 0.55], ['보라', '#a855f7', 0.55], ['어둡게', '#8fa8d8', 0.15], ['암전', '#ffffff', 0],
+  ];
+  let lightUiFi = -2;
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  function renderLights() {
+    const fi = editIdx(), st = project.stage;
+    lightUiFi = fi;
+    $('#lOn').checked = !!st.lit;
+    $('#lightFields').hidden = !st.lit;
+    const name = fi >= 0 ? fs()[fi].name : '';
+    $('#lWhere').textContent = fi >= 0 ? `지금 고치는 대형: ${name}` : '이동 구간입니다. 타임라인에서 대형 블록을 눌러 고르세요.';
+    $('#lightFields').querySelectorAll('.need-f').forEach((el) => { el.disabled = fi < 0; });
+    const ws = washOf(Math.max(0, fi));
+    $('#lWashColor').value = ws.color;
+    $('#lWashLevel').value = Math.round(ws.level * 100);
+    $('#lWashPct').textContent = pct(ws.level);
+    document.querySelectorAll('#lMoods button').forEach((b, i) => b.classList.toggle('on', fi >= 0 && MOODS[i][1] === ws.color && Math.abs(MOODS[i][2] - ws.level) < 0.005));
+    const ul = $('#lightList');
+    ul.innerHTML = '';
+    if (!project.lights.length) {
+      ul.innerHTML = '<li class="hint" style="background:none;border:none;padding:0">아직 핀 조명이 없습니다.</li>';
+      return;
+    }
+    const off = fi < 0 ? 'disabled' : '';
+    for (const o of project.lights) {
+      const l = lightOf(Math.max(0, fi), o.id);
+      const li = document.createElement('li');
+      li.className = S.selL === o.id ? 'sel' : '';
+      li.innerHTML = `
+        <div class="head">
+          <input type="color" value="${esc(l.color)}" title="색(지금 대형만)" ${off}>
+          <input type="text" value="${esc(o.name)}" maxlength="12" aria-label="조명 이름">
+          <button class="del-btn" title="삭제" aria-label="${esc(o.name)} 삭제">✕</button>
+        </div>
+        <div class="slide"><span>밝기</span><input type="range" min="0" max="100" value="${Math.round(l.level * 100)}" aria-label="밝기" ${off}><b>${pct(l.level)}</b></div>
+        <div class="slide"><span>크기</span><input type="range" min="0.5" max="6" step="0.1" value="${l.r}" aria-label="반지름" ${off}><b>${(l.r * 2).toFixed(1)}m</b></div>
+        <div class="slide"><span>자리</span><select title="지금 대형에서 비출 곳" ${off}><option value="">정한 자리에 고정</option>${project.dancers.map((d) => `<option value="${esc(d.id)}"${l.follow === d.id ? ' selected' : ''}>${esc(d.name)} 따라가기</option>`).join('')}</select></div>
+        <div class="slide"><span>방향</span><select title="3D에서 빛이 오는 쪽">${Object.entries(LIGHT_FROM).map(([k, v]) => `<option value="${k}"${o.from === k ? ' selected' : ''}>${v}</option>`).join('')}</select></div>`;
+      const [color, nm, del] = li.querySelectorAll('.head > *');
+      const [lv, sz] = li.querySelectorAll('input[type=range]');
+      const [lvT, szT] = li.querySelectorAll('.slide b');
+      const [fol, from] = li.querySelectorAll('select');
+      const cur = () => editLights(lightUiFi).lights[o.id];
+      color.addEventListener('input', () => { cur().color = color.value; drawStage(); });
+      color.addEventListener('change', () => { cur().color = color.value; commit(); });
+      lv.addEventListener('input', () => { cur().level = lv.value / 100; lvT.textContent = pct(lv.value / 100); drawStage(); });
+      sz.addEventListener('input', () => { cur().r = Number(sz.value); szT.textContent = `${(sz.value * 2).toFixed(1)}m`; drawStage(); });
+      lv.addEventListener('change', () => commit());
+      sz.addEventListener('change', () => commit());
+      fol.addEventListener('change', () => {
+        const c = cur();
+        if (!fol.value && c.follow) { const p = posOf(lightUiFi, c.follow); c.x = p.x; c.y = p.y; } // 비추던 자리에 그대로 둠
+        c.follow = fol.value;
+        commit();
+      });
+      from.addEventListener('change', () => { o.from = from.value; commit(); });
+      nm.addEventListener('change', () => { o.name = nm.value.trim() || o.name; commit(); });
+      del.addEventListener('click', () => {
+        project.lights = project.lights.filter((x) => x.id !== o.id);
+        for (const f of fs()) if (f.lights) delete f.lights[o.id];
+        if (S.selL === o.id) S.selL = null;
+        commit();
+        toast('핀 조명을 지웠습니다 (되돌리기로 살릴 수 있습니다)');
+      });
+      li.addEventListener('click', (e) => {
+        if (e.target.closest('input, select, button')) return;
+        S.selL = S.selL === o.id ? null : o.id;
+        renderLights();
+        drawAll();
+      });
+      ul.appendChild(li);
+    }
+  }
+  /** 핀 조명 추가. 댄서를 골라 두었으면 한 사람에 하나씩 따라가게 함 */
+  function addLights() {
+    const fi = editIdx();
+    if (fi < 0) return;
+    const who = project.dancers.filter((d) => S.sel.has(d.id));
+    const make = (d) => {
+      const o = { id: uid(), name: d ? `${d.name} 핀`.slice(0, 12) : `핀 조명${project.lights.length + 1}`, from: 'top' };
+      project.lights.push(o);
+      // 다른 대형에서는 꺼 둠: 이 대형에서만 켜짐
+      fs().forEach((f, i) => { (f.lights = f.lights || {})[o.id] = { ...LIGHT0, level: i === fi ? LIGHT0.level : 0, follow: d ? d.id : '' }; });
+      S.selL = o.id;
+    };
+    if (who.length) who.forEach(make); else make(null);
+    commit();
+    toast(who.length ? `${who.length}명에게 따라가는 핀 조명을 달았습니다` : '핀 조명을 넣었습니다. 무대에서 마름모를 끌어 옮기세요');
+  }
+  function bindLights() {
+    const box = $('#lMoods');
+    for (const [name, color, level] of MOODS) {
+      const b = document.createElement('button');
+      b.className = 'btn need-f';
+      b.innerHTML = `<i style="background:${color};opacity:${0.15 + 0.85 * level}"></i>${name}`;
+      b.addEventListener('click', () => { editLights(lightUiFi).wash = { color, level }; commit(); });
+      box.appendChild(b);
+    }
+    const wash = () => editLights(lightUiFi).wash;
+    const c = $('#lWashColor'), v = $('#lWashLevel');
+    c.addEventListener('input', () => { wash().color = c.value; drawStage(); });
+    c.addEventListener('change', () => { wash().color = c.value; commit(); });
+    v.addEventListener('input', () => { wash().level = v.value / 100; $('#lWashPct').textContent = pct(v.value / 100); drawStage(); });
+    v.addEventListener('change', () => commit());
+    $('#lOn').addEventListener('change', (e) => { project.stage.lit = e.target.checked; commit(); });
+    $('#btnAddLight').addEventListener('click', addLights);
+    $('#btnLightAll').addEventListener('click', () => {
+      const f = editLights(lightUiFi);
+      for (const g of fs()) if (g !== f) { g.wash = { ...f.wash }; g.lights = JSON.parse(JSON.stringify(f.lights)); }
+      commit();
+      toast('모든 대형을 이 조명으로 맞췄습니다');
+    });
+  }
+
   function selFormation() {
     const i = idxOf(S.selF);
     return i >= 0 ? i : -1;
@@ -2279,6 +2630,8 @@
       note: '',
       positions: Object.fromEntries(project.dancers.map((d) => [d.id, { ...posOf(baseI, d.id) }])),
       propPos: Object.fromEntries(project.props.map((o) => [o.id, { ...propPosOf(baseI, o.id) }])),
+      wash: { ...washOf(baseI) },
+      lights: Object.fromEntries(project.lights.map((o) => [o.id, { ...lightOf(baseI, o.id) }])),
     };
     const next = list[baseI + 1];
     if (next) {
@@ -2861,6 +3214,7 @@
     renderFormationList();
     renderInspector();
     renderPropList();
+    renderLights();
     renderCommentList();
     renderStageForm();
     updateUndo();
@@ -2884,6 +3238,7 @@
     $('#scrim').hidden = !(isNarrow() && !$('#side').classList.contains('collapsed'));
   }
   function openTab(name) {
+    S.tab = name;
     for (const t of document.querySelectorAll('.tab')) t.classList.toggle('active', t.dataset.tab === name);
     for (const p of document.querySelectorAll('.tab-page')) p.classList.toggle('active', p.id === `tab-${name}`);
     $('#side').classList.remove('collapsed');
@@ -3004,6 +3359,7 @@
     $('#videoDialog').addEventListener('cancel', (e) => { if (VS.rec) { e.preventDefault(); } });
 
     bindInspector();
+    bindLights();
     bindStageForm();
 
     window.addEventListener('keydown', (e) => {
