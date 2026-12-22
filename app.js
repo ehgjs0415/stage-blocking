@@ -236,6 +236,8 @@
   const washOf = (fi) => borrow(fi, (f) => f.wash, WASH0);
   const lightOf = (fi, id) => borrow(fi, (f) => f.lights && f.lights[id], LIGHT0);
   const rgbOf = (hex) => { const n = parseInt(hexOr(hex, '#ffffff').slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+  /** 야외 무대(동아리 축제, 학교 T자)에는 핀 조명 장비가 없음 */
+  const outdoor = () => project.stage.rig === 'festival' || (project.stage.rig === 'school' && project.stage.shape === 't');
   /** 시간 t 의 조명. fr 은 같은 시간의 댄서 자리(따라가는 조명에 씀) */
   function lightsAt(fr) {
     const two = fr.mode === 't';
@@ -246,7 +248,7 @@
     const at = (l) => (l.follow && fr.pos[l.follow]) || l;
     return {
       wash: { rgb: mixC(w0.color, w1.color), level: mix(w0.level, w1.level) },
-      spots: project.lights.map((o) => {
+      spots: (outdoor() ? [] : project.lights).map((o) => {
         const a = lightOf(i, o.id), b = lightOf(j, o.id), p = at(a), q = at(b);
         return { id: o.id, name: o.name, from: o.from, x: mix(p.x, q.x), y: mix(p.y, q.y), r: mix(a.r, b.r), level: mix(a.level, b.level), rgb: mixC(a.color, b.color), follow: !!(a.follow && fr.pos[a.follow]) };
       }),
@@ -2509,6 +2511,10 @@
     lightUiFi = fi;
     $('#lOn').checked = !!st.lit;
     $('#lightFields').hidden = !st.lit;
+    const out = outdoor();
+    $('#pinFields').hidden = out;
+    $('#noPin').hidden = !out;
+    $('#noPin').textContent = '야외 무대에는 핀 조명이 없어서 전체 조명만 씁니다.' + (project.lights.length ? ' 만들어 둔 핀 조명은 지워지지 않았고, 실내나 기본 무대로 바꾸면 다시 나옵니다.' : '');
     const name = fi >= 0 ? fs()[fi].name : '';
     $('#lWhere').textContent = fi >= 0 ? `지금 고치는 대형: ${name}` : '이동 구간입니다. 타임라인에서 대형 블록을 눌러 고르세요.';
     $('#lightFields').querySelectorAll('.need-f').forEach((el) => { el.disabled = fi < 0; });
@@ -2576,7 +2582,7 @@
   /** 핀 조명 추가. 댄서를 골라 두었으면 한 사람에 하나씩 따라가게 함 */
   function addLights() {
     const fi = editIdx();
-    if (fi < 0) return;
+    if (fi < 0 || outdoor()) return;
     const who = project.dancers.filter((d) => S.sel.has(d.id));
     const make = (d) => {
       const o = { id: uid(), name: d ? `${d.name} 핀`.slice(0, 12) : `핀 조명${project.lights.length + 1}`, from: 'top' };
