@@ -27,7 +27,7 @@
     const pos = (xy) => Object.fromEntries(dancers.map((d, i) => [d.id, { x: xy[i][0], y: xy[i][1] }]));
     return {
       name: '새 작품',
-      stage: { width: 10, depth: 7, side: 1.5, grid: 1, snap: true, names: true, dot: 0.5, shape: 'rect', extW: 3, extL: 4, cut: 0, high: 1, truss: false, rig: 'school' },
+      stage: { width: 10, depth: 7, side: 1.5, grid: 1, snap: true, names: true, dot: 0.5, shape: 'rect', extW: 3, extL: 4, cut: 0, high: 1, truss: false, rig: 'school', wedge: true },
       dancers,
       props: [],
       comments: [],
@@ -48,6 +48,7 @@
     }
     if (stage.shape !== 't') stage.shape = 'rect';
     if (!['festival', 'hall'].includes(stage.rig)) stage.rig = 'school';
+    stage.wedge = stage.wedge !== false;
     // 철골 설정이 생기기 전에 만든 T자 작품은 켠 것으로 봄
     stage.truss = p.stage && p.stage.truss !== undefined ? !!p.stage.truss : stage.shape === 't';
     const dancers = Array.isArray(p.dancers)
@@ -303,6 +304,19 @@
       cut: T ? Math.min(st.cut, hw - 0.5, st.depth - 0.5) : 0,
       high: T ? st.high : 0,
     };
+  }
+  /** 사진에서 읽은 앞쪽 모니터 스피커 자리. x 는 무대 가운데에서, gap 은 무대 앞 끝에서 스피커 가운데까지(m) */
+  const WEDGE = { w: 0.75, d: 0.5, h: 0.38 };
+  const WEDGE_SPOTS = {
+    hall: { gap: 0.75, half: 6.6, xs: [-4.5, -3.05, -1.6, 2.5, 4.05] },
+    festival: { gap: 0.3, half: 3.64, xs: [-3, -1, 1, 3] },
+  };
+  function wedges() {
+    const spot = WEDGE_SPOTS[project.stage.rig];
+    if (!spot || !project.stage.wedge) return [];
+    const { hw, hd, ext, ew } = deck();
+    const k = (ext > 0 ? ew : hw) / spot.half; // 폭을 고치면 간격도 같은 비율로
+    return spot.xs.map((x) => ({ x: x * k, y: -hd - ext + spot.gap }));
   }
   /** 바깥 윤곽(대기 공간 포함). 앞 왼쪽 모서리부터 한 바퀴 */
   function deckOutline() {
@@ -915,8 +929,29 @@
       const p = fr.pos[d.id] || { x: 0, y: 0 };
       items.push({ z: P(p.x, p.y, 0.8).z, draw: () => drawFigure(d, p, 1, null) });
     }
+    for (const m of wedges()) items.push({ z: P(m.x, m.y, 0.2).z, draw: () => drawWedge(m) });
     items.sort((a, b) => b.z - a.z).forEach((it) => it.draw());
     if (st.truss) drawTruss(ctx, P, true);
+
+    /** 모니터 스피커: 소리 나는 비스듬한 면이 무대 안쪽을 봄 */
+    function drawWedge(m) {
+      const side = [[-0.25, 0], [-0.18, WEDGE.h], [0, WEDGE.h], [0.25, 0.1], [0.25, 0]];
+      const at = (sx, [dy, z]) => P(m.x + (sx * WEDGE.w) / 2, m.y + dy, z);
+      // 볼록한 모양이라 카메라를 보는 면만 그리면 됨
+      const e = P.eye, faces = [];
+      for (const sx of [-1, 1]) if (sx * (e.x - m.x) > WEDGE.w / 2) faces.push({ pts: side.map((q) => at(sx, q)), color: '#2f3741' });
+      const colors = ['#3d4752', '#4f5b69', '#5f6d7d', '#2f3741'];
+      for (let i = 0; i < 4; i++) {
+        const [y0, z0] = side[i], [y1, z1] = side[i + 1];
+        if (-(z1 - z0) * (e.y - m.y - y0) + (y1 - y0) * (e.z - z0) <= 0) continue;
+        faces.push({ pts: [at(-1, side[i]), at(1, side[i]), at(1, side[i + 1]), at(-1, side[i + 1])], color: colors[i] });
+      }
+      ctx.save();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = '#8b98a8';
+      for (const f of faces) { poly(ctx, f.pts); ctx.fillStyle = f.color; ctx.fill(); ctx.stroke(); }
+      ctx.restore();
+    }
 
     function drawFigure(d, p, alpha, ghostKind) {
       ctx.save();
@@ -1105,6 +1140,16 @@
       ctx.moveTo(m2.x, a.y); ctx.lineTo(m2.x, b.y);
       ctx.stroke();
       ctx.setLineDash([]);
+    }
+    // 모니터 스피커(객석 쪽이 좁은 사다리꼴)
+    for (const m of wedges()) {
+      const { w: ww, d: wd } = WEDGE;
+      poly(ctx, [[-0.36, -0.5], [0.36, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(([x, y]) => toScreen({ x: m.x + x * ww, y: m.y + y * wd })));
+      ctx.fillStyle = '#0f1317';
+      ctx.fill();
+      ctx.strokeStyle = '#6b7684';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
     }
     ctx.restore();
 
@@ -2334,6 +2379,8 @@
     set('#sGrid', st.grid);
     set('#sDotSize', st.dot);
     $('#sTruss').checked = !!st.truss;
+    $('#sWedge').checked = !!st.wedge;
+    $('#wedgeRow').hidden = !WEDGE_SPOTS[st.rig]; // 자리를 아는 무대에서만
     $('#sSnap').checked = !!st.snap;
     $('#sNames').checked = !!st.names;
   }
@@ -2385,6 +2432,7 @@
     $('#sDotSize').addEventListener('input', (e) => { project.stage.dot = Number(e.target.value); drawStage(); });
     $('#sDotSize').addEventListener('change', () => commit());
     $('#sTruss').addEventListener('change', (e) => { project.stage.truss = e.target.checked; commit(); });
+    $('#sWedge').addEventListener('change', (e) => { project.stage.wedge = e.target.checked; commit(); });
     $('#sSnap').addEventListener('change', (e) => { project.stage.snap = e.target.checked; commit(); });
     $('#sNames').addEventListener('change', (e) => { project.stage.names = e.target.checked; commit(); });
   }
