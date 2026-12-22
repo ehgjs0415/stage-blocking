@@ -27,7 +27,7 @@
     const pos = (xy) => Object.fromEntries(dancers.map((d, i) => [d.id, { x: xy[i][0], y: xy[i][1] }]));
     return {
       name: '새 작품',
-      stage: { width: 10, depth: 7, side: 1.5, grid: 1, snap: true, names: true, dot: 0.5 },
+      stage: { width: 10, depth: 7, side: 1.5, grid: 1, snap: true, names: true, dot: 0.5, shape: 'rect', extW: 3, extL: 4, cut: 0, high: 1 },
       dancers,
       props: [],
       comments: [],
@@ -42,10 +42,11 @@
     if (!p || typeof p !== 'object') throw new Error('작품 형식이 아닙니다');
     const def = defaultProject();
     const stage = Object.assign({}, def.stage, p.stage || {});
-    for (const k of ['width', 'depth', 'side', 'grid', 'dot']) {
+    for (const k of ['width', 'depth', 'side', 'grid', 'dot', 'extW', 'extL', 'cut', 'high']) {
       if (!Number.isFinite(Number(stage[k]))) stage[k] = def.stage[k];
       stage[k] = Number(stage[k]);
     }
+    if (stage.shape !== 't') stage.shape = 'rect';
     const dancers = Array.isArray(p.dancers)
       ? p.dancers.filter((d) => d && d.id).map((d) => ({ id: String(d.id), name: String(d.name || '댄서'), color: String(d.color || PALETTE[0]) }))
       : [];
@@ -221,12 +222,12 @@
         for (const d of project.dancers) {
           const p = posOf(i - 1, d.id);
           const q = posOf(i, d.id);
-          out.pos[d.id] = { x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k };
+          out.pos[d.id] = along(p, q, k);
         }
         for (const o of project.props) {
           const p = propPosOf(i - 1, o.id);
           const q = propPosOf(i, o.id);
-          out.props[o.id] = { x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k, rot: (p.rot || 0) + ((q.rot || 0) - (p.rot || 0)) * k };
+          out.props[o.id] = { ...along(p, q, k), rot: (p.rot || 0) + ((q.rot || 0) - (p.rot || 0)) * k };
         }
         return out;
       }
@@ -279,12 +280,100 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     return { w, h };
   }
+  /* ---------- 무대 모양 ---------- */
+  /** 도면(2026-12-22)의 학교 야외 무대. 돌출 길이는 도면 원근으로 계산한 값 */
+  const SCHOOL_T = { shape: 't', width: 16.38, depth: 8.19, extW: 3.64, extL: 11.83, cut: 1.82, high: 1.8 };
+  /** 지금 무대의 치수. ext: 객석 쪽으로 나온 길이, cut: 뒤쪽 모서리를 비스듬히 자른 길이 */
+  function deck() {
+    const st = project.stage;
+    const T = st.shape === 't';
+    const hw = st.width / 2, hd = st.depth / 2;
+    return {
+      T, hw, hd, side: st.side,
+      ext: T ? st.extL : 0,
+      ew: T ? Math.min(st.extW, st.width) / 2 : 0,
+      cut: T ? Math.min(st.cut, hw - 0.5, st.depth - 0.5) : 0,
+      high: T ? st.high : 0,
+    };
+  }
+  /** 바깥 윤곽(대기 공간 포함). 앞 왼쪽 모서리부터 한 바퀴 */
+  function deckOutline() {
+    const { T, hw, hd, side, ext, ew, cut } = deck();
+    const X = hw + side;
+    if (!T) return [[-X, -hd], [X, -hd], [X, hd], [-X, hd]].map(([x, y]) => ({ x, y }));
+    const right = [[ew, -hd - ext], [ew, -hd], [X, -hd], [X, hd - cut], [hw, hd - cut], [hw - cut, hd]];
+    const left = right.map(([x, y]) => [-x, y]).reverse();
+    return [...right, ...left].map(([x, y]) => ({ x, y }));
+  }
+  /** 설 수 있는 곳을 볼록한 조각들로 나눈 것 */
+  function deckParts() {
+    const { T, hw, hd, side, ext, ew, cut } = deck();
+    const rect = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+    if (!T) return [rect(-hw - side, -hd, hw + side, hd)];
+    return [
+      [{ x: -hw, y: -hd }, { x: hw, y: -hd }, { x: hw, y: hd - cut }, { x: hw - cut, y: hd }, { x: cut - hw, y: hd }, { x: -hw, y: hd - cut }],
+      rect(-hw - side, -hd, hw + side, hd - cut),
+      rect(-ew, -hd - ext, ew, -hd),
+    ];
+  }
+  /** 무대 밖이면 가장 가까운 무대 안쪽 자리로 */
+  function nearestOnDeck(p) {
+    let best = null, bd = Infinity;
+    for (const pts of deckParts()) {
+      let inside = true;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        const ex = b.x - a.x, ey = b.y - a.y;
+        if (ex * (p.y - a.y) - ey * (p.x - a.x) < -1e-9) inside = false;
+        const L = ex * ex + ey * ey;
+        const k = L ? clamp(((p.x - a.x) * ex + (p.y - a.y) * ey) / L, 0, 1) : 0;
+        const q = { x: a.x + ex * k, y: a.y + ey * k };
+        const d = Math.hypot(q.x - p.x, q.y - p.y);
+        if (d < bd) { bd = d; best = q; }
+      }
+      if (inside) return { x: p.x, y: p.y };
+    }
+    return best;
+  }
+  /** T자 무대에서 넓은 쪽과 돌출 쪽을 오갈 때 허공을 지나지 않게 거쳐 갈 점(필요 없으면 null) */
+  function viaPoint(p, q) {
+    const { T, hd, ew } = deck();
+    if (!T || (p.y < -hd) === (q.y < -hd)) return null;
+    const k = (-hd - p.y) / (q.y - p.y);
+    const x = p.x + (q.x - p.x) * k;
+    const lim = Math.max(0, ew - 0.4); // 모서리에서 조금 안쪽
+    return Math.abs(x) <= lim ? null : { x: clamp(x, -lim, lim), y: -hd };
+  }
+  /** p 에서 q 로 k(0~1)만큼 간 자리 */
+  function along(p, q, k) {
+    const m = viaPoint(p, q);
+    const mix = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+    if (!m) return mix(p, q, k);
+    const d1 = Math.hypot(m.x - p.x, m.y - p.y), d2 = Math.hypot(q.x - m.x, q.y - m.y);
+    const d = k * (d1 + d2);
+    return d <= d1 ? mix(p, m, d1 ? d / d1 : 1) : mix(m, q, d2 ? (d - d1) / d2 : 1);
+  }
+  /** 무대 모양이 바뀐 뒤 밖에 남은 사람·소품을 안으로 옮기고, 옮긴 수를 돌려줌 */
+  function pullInside() {
+    let n = 0;
+    for (const f of fs()) {
+      for (const map of [f.positions, f.propPos]) {
+        for (const id of Object.keys(map || {})) {
+          const p = map[id], q = nearestOnDeck(p);
+          if (Math.hypot(q.x - p.x, q.y - p.y) > 0.01) { map[id] = { ...p, x: q.x, y: q.y }; n++; }
+        }
+      }
+    }
+    return n;
+  }
+
   function layoutStage(w, h) {
+    const ext = deck().ext;
     const st = project.stage;
     const totW = st.width + 2 * st.side;
     const padX = 18, padTop = 36, padBot = 36;
-    const sc = Math.max(4, Math.min((w - 2 * padX) / totW, (h - padTop - padBot) / st.depth));
-    G = { scale: sc, cx: w / 2, cy: padTop + (h - padTop - padBot) / 2 };
+    const sc = Math.max(4, Math.min((w - 2 * padX) / totW, (h - padTop - padBot) / (st.depth + ext)));
+    G = { scale: sc, cx: w / 2, cy: padTop + (h - padTop - padBot) / 2 + (ext / 2) * sc };
   }
   const toScreen = (p) => ({ x: G.cx + p.x * G.scale, y: G.cy + p.y * G.scale });
   const toWorld = (sx, sy) => ({ x: (sx - G.cx) / G.scale, y: (sy - G.cy) / G.scale });
@@ -366,12 +455,14 @@
   };
   /** 카메라: yaw(좌우 돌기), pitch(내려다보는 각도), zoom */
   function makeCam(cam, w, h) {
+    const dk = deck();
     const st = project.stage;
-    const W = st.width + 2 * st.side, D = st.depth;
+    const W = st.width + 2 * st.side, D = st.depth + dk.ext;
     const R = Math.max(W, D) * 1.6;
+    const ty = -dk.ext / 2; // 보는 가운데
     const cp = Math.cos(cam.pitch);
-    const eye = { x: R * cp * Math.sin(cam.yaw), y: -R * cp * Math.cos(cam.yaw) + 0, z: R * Math.sin(cam.pitch) };
-    const tgt = { x: 0, y: 0, z: 0.6 };
+    const eye = { x: R * cp * Math.sin(cam.yaw), y: -R * cp * Math.cos(cam.yaw) + ty, z: R * Math.sin(cam.pitch) };
+    const tgt = { x: 0, y: ty, z: 0.6 };
     let f = { x: tgt.x - eye.x, y: tgt.y - eye.y, z: tgt.z - eye.z };
     const fl = Math.hypot(f.x, f.y, f.z); f = { x: f.x / fl, y: f.y / fl, z: f.z / fl };
     let r = { x: f.y, y: -f.x, z: 0 }; // f × (0,0,1)
@@ -384,14 +475,15 @@
     };
     // 무대 바닥과 사람 키 높이가 화면에 꽉 차도록 맞춤
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    for (const X of [-W / 2, W / 2]) for (const Y of [-D / 2, D / 2]) for (const Z of [0, 1.8]) {
-      const q = raw(X, Y, Z);
+    for (const c of deckOutline()) for (const Z of [-dk.high, dk.T && c.y > dk.hd - 0.01 ? 3.6 : 1.8]) {
+      const q = raw(c.x, c.y, Z);
       x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
     }
     const pad = 36;
     const foc = Math.min((w - 2 * pad) / (x1 - x0), (h - 2 * pad) / (y1 - y0)) * (cam.zoom || 1);
     const ox = w / 2 - foc * (x0 + x1) / 2, oy = h / 2 + foc * (y0 + y1) / 2;
     const P = (x, y, z) => { const q = raw(x, y, z); return { x: ox + foc * q.x, y: oy - foc * q.y, z: q.z }; };
+    P.eye = eye;
     P.size = (m, z) => (foc * m) / z; // 깊이 z 에서 m 미터의 화면 크기
     return P;
   }
@@ -403,6 +495,7 @@
   function draw3D(ctx, w, h, t, o) {
     const st = project.stage;
     const W = st.width, D = st.depth, SD = st.side;
+    const dk = deck(), F = D / 2 + dk.ext; // F: 객석 쪽 끝까지
     const P = makeCam(o.cam, w, h);
     ctx.clearRect(0, 0, w, h);
     const sky = ctx.createLinearGradient(0, 0, 0, h);
@@ -413,7 +506,8 @@
 
     // 뒷벽
     const wallH = 3.2;
-    const bw = [P(-W / 2 - SD, D / 2, 0), P(W / 2 + SD, D / 2, 0), P(W / 2 + SD, D / 2, wallH), P(-W / 2 - SD, D / 2, wallH)];
+    const wx = dk.T ? W / 2 - dk.cut : W / 2 + SD;
+    const bw = [P(-wx, D / 2, 0), P(wx, D / 2, 0), P(wx, D / 2, wallH), P(-wx, D / 2, wallH)];
     poly(ctx, bw);
     const wg = ctx.createLinearGradient(0, bw[2].y, 0, bw[0].y);
     wg.addColorStop(0, 'rgba(30, 36, 44, .25)');
@@ -422,10 +516,32 @@
     ctx.fill();
 
     // 바닥
-    const floor = (x0, x1) => [P(x0, -D / 2, 0), P(x1, -D / 2, 0), P(x1, D / 2, 0), P(x0, D / 2, 0)];
-    poly(ctx, floor(-W / 2 - SD, W / 2 + SD));
+    const floor = (x0, x1) => [P(x0, -F, 0), P(x1, -F, 0), P(x1, D / 2, 0), P(x0, D / 2, 0)];
+    const edge = deckOutline();
+    // 무대 옆면(높이): 카메라 쪽을 보는 면만, 먼 것부터
+    if (dk.high > 0) {
+      const walls = [];
+      edge.forEach((p, i) => {
+        const q = edge[(i + 1) % edge.length];
+        const nx = q.y - p.y, ny = p.x - q.x; // 바깥쪽 방향
+        if (nx * (P.eye.x - p.x) + ny * (P.eye.y - p.y) <= 0) return;
+        const pts = [P(p.x, p.y, 0), P(q.x, q.y, 0), P(q.x, q.y, -dk.high), P(p.x, p.y, -dk.high)];
+        walls.push({ pts, z: (pts[0].z + pts[1].z) / 2, front: Math.abs(ny) > Math.abs(nx) });
+      });
+      walls.sort((m, n) => n.z - m.z).forEach((f) => {
+        poly(ctx, f.pts);
+        ctx.fillStyle = f.front ? '#2b333e' : '#222932';
+        ctx.fill();
+        ctx.strokeStyle = '#3b4450';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      });
+    }
+    ctx.save();
+    poly(ctx, edge.map((p) => P(p.x, p.y, 0)));
     ctx.fillStyle = '#181c22';
     ctx.fill();
+    ctx.clip();
     poly(ctx, floor(-W / 2, W / 2));
     ctx.fillStyle = '#1f252d';
     ctx.fill();
@@ -434,18 +550,19 @@
     ctx.beginPath();
     for (let x = 0; x <= W / 2 + SD + 1e-6; x += st.grid) {
       for (const sx of x === 0 ? [0] : [x, -x]) {
-        const a = P(sx, -D / 2, 0), b = P(sx, D / 2, 0);
+        const a = P(sx, -F, 0), b = P(sx, D / 2, 0);
         ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
       }
     }
-    for (let y = 0; y <= D / 2 + 1e-6; y += st.grid) {
+    for (let y = 0; y <= F + 1e-6; y += st.grid) {
       for (const sy of y === 0 ? [0] : [y, -y]) {
         const a = P(-W / 2 - SD, sy, 0), b = P(W / 2 + SD, sy, 0);
         ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
       }
     }
     ctx.stroke();
-    poly(ctx, floor(-W / 2, W / 2));
+    ctx.restore();
+    poly(ctx, dk.T ? edge.map((p) => P(p.x, p.y, 0)) : floor(-W / 2, W / 2));
     ctx.strokeStyle = 'rgba(45, 212, 191, .75)';
     ctx.lineWidth = 2;
     ctx.stroke();
@@ -460,7 +577,7 @@
     ctx.font = '13px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const la = P(0, -D / 2 - 0.7, 0), lb = P(0, D / 2, wallH + 0.3);
+    const la = P(0, -F - 0.7, -dk.high), lb = P(0, D / 2, wallH + 0.3);
     if (la.z > 0.1) ctx.fillText('객석 (청중)', la.x, la.y);
     ctx.fillText('무대 뒤', lb.x, lb.y);
 
@@ -486,7 +603,10 @@
           ctx.strokeStyle = d.color;
           ctx.lineWidth = 2;
           ctx.setLineDash([6, 5]);
-          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+          const via = viaPoint(p, q);
+          ctx.beginPath(); ctx.moveTo(a.x, a.y);
+          if (via) { const m = P(via.x, via.y, 0.01); ctx.lineTo(m.x, m.y); }
+          ctx.lineTo(b.x, b.y); ctx.stroke();
           ctx.setLineDash([3, 3]);
           poly(ctx, floorCircle(p.x, p.y, bodyR * 0.9)); ctx.stroke();
           ctx.setLineDash([]);
@@ -649,14 +769,19 @@
     const W = st.width, D = st.depth, SD = st.side;
     ctx.clearRect(0, 0, w, h);
 
-    const a = toScreen({ x: -W / 2 - SD, y: -D / 2 });
+    const dk = deck();
+    const outline = () => {
+      if (dk.T) poly(ctx, deckOutline().map(toScreen));
+      else roundRect(ctx, a.x, a.y, b.x - a.x, b.y - a.y, 14);
+    };
+    const a = toScreen({ x: -W / 2 - SD, y: -D / 2 - dk.ext });
     const b = toScreen({ x: W / 2 + SD, y: D / 2 });
     const m1 = toScreen({ x: -W / 2, y: 0 });
     const m2 = toScreen({ x: W / 2, y: 0 });
 
     // 바닥
     ctx.save();
-    roundRect(ctx, a.x, a.y, b.x - a.x, b.y - a.y, 14);
+    outline();
     ctx.fillStyle = '#181c22';
     ctx.fill();
     ctx.clip();
@@ -673,7 +798,7 @@
         ctx.lineTo(Math.round(p.x) + 0.5, b.y);
       }
     }
-    for (let y = 0; y <= D / 2 + 1e-6; y += st.grid) {
+    for (let y = 0; y <= D / 2 + dk.ext + 1e-6; y += st.grid) {
       for (const sy of y === 0 ? [0] : [y, -y]) {
         const p = toScreen({ x: 0, y: sy });
         ctx.moveTo(a.x, Math.round(p.y) + 0.5);
@@ -694,7 +819,7 @@
     ctx.restore();
 
     // 테두리
-    roundRect(ctx, a.x, a.y, b.x - a.x, b.y - a.y, 14);
+    outline();
     ctx.strokeStyle = 'rgba(45, 212, 191, .75)';
     ctx.lineWidth = 2;
     ctx.stroke();
@@ -769,8 +894,10 @@
       if (fr.mode === 't') { fromI = fr.from; toI = fr.to; }
       if (fromI >= 0) {
         for (const d of project.dancers) {
+          const via = viaPoint(posOf(fromI, d.id), posOf(toI, d.id));
           const p = toScreen(posOf(fromI, d.id));
           const q = toScreen(posOf(toI, d.id));
+          const m = via ? toScreen(via) : p; // 화살표 방향은 마지막 구간 기준
           const dist = Math.hypot(q.x - p.x, q.y - p.y);
           ctx.globalAlpha = 0.5;
           ctx.strokeStyle = d.color;
@@ -782,11 +909,12 @@
           if (dist > r * 1.2) {
             ctx.beginPath();
             ctx.moveTo(p.x, p.y);
+            if (via) ctx.lineTo(m.x, m.y);
             ctx.lineTo(q.x, q.y);
             ctx.setLineDash([6, 5]);
             ctx.stroke();
             ctx.setLineDash([]);
-            const ang = Math.atan2(q.y - p.y, q.x - p.x);
+            const ang = Math.atan2(q.y - m.y, q.x - m.x);
             const tip = { x: q.x - Math.cos(ang) * (r + 3), y: q.y - Math.sin(ang) * (r + 3) };
             ctx.beginPath();
             ctx.moveTo(tip.x, tip.y);
@@ -1158,14 +1286,7 @@
     }
     return null;
   }
-  const bounds = () => {
-    const st = project.stage;
-    return { x: st.width / 2 + st.side, y: st.depth / 2 };
-  };
-  function clampPos(p) {
-    const b = bounds();
-    return { x: clamp(p.x, -b.x, b.x), y: clamp(p.y, -b.y, b.y) };
-  }
+  const clampPos = (p) => nearestOnDeck(p);
   function snapV(v) {
     const q = project.stage.grid / 2;
     return Math.round(v / q) * q;
@@ -1847,6 +1968,12 @@
     set('#sWidth', st.width);
     set('#sDepth', st.depth);
     set('#sSide', st.side);
+    set('#sShape', st.shape);
+    set('#sExtW', st.extW);
+    set('#sExtL', st.extL);
+    set('#sCut', st.cut);
+    set('#sHigh', st.high);
+    $('#tFields').hidden = st.shape !== 't';
     set('#sGrid', st.grid);
     set('#sDotSize', st.dot);
     $('#sSnap').checked = !!st.snap;
@@ -1857,8 +1984,28 @@
       const v = Number(e.target.value);
       if (!Number.isFinite(v)) { renderStageForm(); return; }
       project.stage[key] = clamp(v, lo, hi);
-      commit();
+      shapeChanged();
     });
+    const shapeChanged = (msg) => {
+      const n = project.stage.shape === 't' || msg ? pullInside() : 0;
+      commit();
+      renderStageForm();
+      drawAll();
+      const moved = n ? `무대 밖에 있던 자리 ${n}곳을 안으로 옮겼습니다(되돌리기 가능)` : '';
+      if (msg || moved) toast([msg, moved].filter(Boolean).join(' · '));
+    };
+    $('#sShape').addEventListener('change', (e) => {
+      project.stage.shape = e.target.value === 't' ? 't' : 'rect';
+      shapeChanged(project.stage.shape === 't' ? 'T자형 무대로 바꿨습니다' : '사각형 무대로 바꿨습니다');
+    });
+    $('#btnSchoolT').addEventListener('click', () => {
+      Object.assign(project.stage, SCHOOL_T);
+      shapeChanged('학교 야외 무대 크기로 맞췄습니다');
+    });
+    num('#sExtW', 'extW', 1, 40);
+    num('#sExtL', 'extL', 0.5, 30);
+    num('#sCut', 'cut', 0, 10);
+    num('#sHigh', 'high', 0, 5);
     num('#sWidth', 'width', 2, 40);
     num('#sDepth', 'depth', 2, 40);
     num('#sSide', 'side', 0, 10);

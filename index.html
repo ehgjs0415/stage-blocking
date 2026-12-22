@@ -97,8 +97,21 @@
       </section>
 
       <section class="tab-page" id="tab-stage">
-        <label>무대 너비(m)<input id="sWidth" type="number" step="0.5" min="2" max="40"></label>
-        <label>무대 깊이(m)<input id="sDepth" type="number" step="0.5" min="2" max="40"></label>
+        <label>무대 모양
+          <select id="sShape">
+            <option value="rect">사각형</option>
+            <option value="t">T자형 (객석 쪽 돌출)</option>
+          </select>
+        </label>
+        <button class="btn block" id="btnSchoolT" title="도면 크기 그대로 맞춥니다">학교 야외 무대로 맞추기</button>
+        <label>무대 너비(m)<input id="sWidth" type="number" step="any" min="2" max="40"></label>
+        <label>무대 깊이(m)<input id="sDepth" type="number" step="any" min="2" max="40"></label>
+        <div id="tFields" hidden>
+          <label>돌출 무대 폭(m)<input id="sExtW" type="number" step="any" min="1" max="40"></label>
+          <label>돌출 무대 길이(m)<input id="sExtL" type="number" step="any" min="0.5" max="30"></label>
+          <label>뒤쪽 모서리 자른 길이(m)<input id="sCut" type="number" step="any" min="0" max="10"></label>
+          <label>무대 높이(m, 3D에서 보임)<input id="sHigh" type="number" step="any" min="0" max="5"></label>
+        </div>
         <label>양옆 대기 공간(m)<input id="sSide" type="number" step="0.5" min="0" max="10"></label>
         <label>격자 간격(m)<input id="sGrid" type="number" step="0.25" min="0.25" max="5"></label>
         <label class="check"><input id="sSnap" type="checkbox"> 끌 때 격자에 맞추기</label>
@@ -226,6 +239,7 @@
       <li><b>💬 코멘트</b>는 지금 시간에 메모를 붙입니다. 재생하면 정한 시간 동안 무대 아래에 뜹니다. 대형 탭의 메모도 재생 중에 함께 보입니다.</li>
       <li><b>고스트</b>를 켜면 이전·다음 대형의 자리가 흐린 동그라미로 보입니다(점선 = 이전, 채운 것 = 다음). 다음 자리를 보면서 지금 대형을 잡을 때 씁니다. 단축키 G.</li>
       <li>무대 오른쪽 위 <b>3D</b>를 누르면 입체로 봅니다. 끌어서 돌리고, 휠로 확대하고, 두 번 누르면 정면으로 돌아옵니다. 자리 옮기기는 2D에서 합니다. 단축키 3.</li>
+      <li><b>무대</b> 탭에서 사각형과 <b>T자형</b> 무대를 고릅니다. T자형은 객석 쪽으로 나온 부분의 폭과 길이를 바꿀 수 있습니다.</li>
       <li>아래 도구는 고른 사람들에게만 적용됩니다. 아무도 안 고르면 전원에게 적용됩니다.</li>
       <li><b>🎬 영상</b>은 무대·음악·코멘트를 함께 녹화해 MP4(브라우저에 따라 WebM) 파일로 저장합니다. 녹화는 작품 길이만큼 걸리니, 그동안 이 탭을 띄워 두세요.</li>
       <li>단축키: Space 재생, Ctrl+Z / Ctrl+Y 되돌리기, 방향키로 조금씩 이동, Ctrl+A 전원 선택, Esc 선택 해제.</li>
@@ -234,6 +248,6 @@
     <form method="dialog"><button class="btn primary">닫기</button></form>
   </dialog>
 </div>
-<script src="app.js?v=16"></script>
+<script src="app.js?v=19"></script>
 </body>
 </html>
