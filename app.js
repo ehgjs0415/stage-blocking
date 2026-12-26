@@ -1952,32 +1952,50 @@
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   /* ---------- 타임라인 그리기 ---------- */
-  const TL = { left: 12, top: 34, rulerH: 26, cy: 27, rows: 0, lane: new Map() };
+  const TL = { left: 12, top: 34, rulerH: 26, cy: 27, rows: 0, marks: 1, more: 0, last: null, lane: new Map() };
   const ROW = 15; // 가사·대사 한 층의 높이
-  /** 시간이 겹치는 가사·대사를 서로 다른 층에 놓음. 0층이 대형 블록 바로 위 */
-  function stackLines() {
-    const max = window.innerHeight < 500 ? 2 : 6; // 더 많이 겹치면 맨 위층에 같이 둠
-    const ends = [];
-    TL.lane.clear();
-    for (const c of project.lines.filter((o) => o.time !== null).sort((a, b) => a.time - b.time)) {
-      let n = ends.findIndex((t) => t <= c.time + 1e-6);
-      if (n < 0) n = Math.min(ends.length, max - 1);
-      ends[n] = Math.max(ends[n] || 0, c.time + c.dur);
-      TL.lane.set(c.id, n);
-    }
-    // 끄는 동안에는 줄이지 않아야 화면이 들썩이지 않음
-    const rows = tdrag && tdrag.kind === 'mark' ? Math.max(TL.rows, ends.length) : ends.length;
-    if (rows !== TL.rows) {
-      TL.rows = rows;
-      tlCv.parentNode.style.setProperty('--rows', `${Math.max(0, rows - 1) * ROW}px`);
-    }
-    TL.top = rows ? 37 + rows * ROW : 34;
-  }
+  const MROW = 16; // 코멘트·조명 효과 한 층의 높이
   const tx = (t) => TL.left + (t - S.tl.scroll) * S.tl.pps;
   const tt = (x) => (x - TL.left) / S.tl.pps + S.tl.scroll;
-
+  /** 코멘트·조명 효과 표시의 세로 가운데 */
+  const markY = (c) => TL.cy + (TL.marks - 1 - (TL.lane.get(c.id) || 0)) * MROW;
+  /** 겹치는 것들을 서로 다른 층에 놓고 층 수를 돌려줌. 0층이 맨 아래.
+      이미 있던 층의 위아래 순서를 지켜서, 옮긴 뒤에도 서로 자리가 바뀌지 않음 */
+  function stack(items, max, minDur) {
+    const old = (c) => (TL.lane.has(c.id) ? TL.lane.get(c.id) : 99);
+    const rows = [];
+    const sorted = items.slice().sort((a, b) => old(a) - old(b) || (a.id === TL.last) - (b.id === TL.last) || a.time - b.time);
+    for (const c of sorted) {
+      const t0 = c.time, t1 = t0 + Math.max(c.dur, minDur);
+      let n = rows.findIndex((r) => r.every(([p, q]) => t1 <= p + 1e-6 || t0 >= q - 1e-6));
+      if (n < 0) n = Math.min(rows.length, max - 1);
+      (rows[n] = rows[n] || []).push([t0, t1]);
+      TL.lane.set(c.id, n);
+    }
+    return rows.length;
+  }
+  function stackAll() {
+    if (tdrag && tdrag.kind === 'mark') return; // 끄는 동안 층이 바뀌면 다른 것이 움직이는 것처럼 보임
+    const low = window.innerHeight < 500;
+    const lines = MARKS.line.list(), marks = [...project.comments, ...MARKS.fx.list()];
+    const ids = new Set([...lines, ...marks].map((c) => c.id));
+    for (const id of [...TL.lane.keys()]) if (!ids.has(id)) TL.lane.delete(id);
+    TL.rows = stack(lines, low ? 2 : 6, 0);
+    TL.marks = Math.max(1, stack(marks, low ? 2 : 5, 14 / S.tl.pps)); // 동그라미끼리도 안 겹치게
+    const up = (TL.marks - 1) * MROW, more = up + Math.max(0, TL.rows - 1) * ROW;
+    if (more !== TL.more) {
+      TL.more = more;
+      tlCv.parentNode.style.setProperty('--rows', `${more}px`);
+    }
+    TL.top = up + (TL.rows ? 37 + TL.rows * ROW : 34);
+  }
+  /** 고른 것과 끌고 있는 것을 맨 나중에(맨 위에) 그림 */
+  const onTop = (list, sel) => {
+    const id = tdrag && tdrag.kind === 'mark' ? tdrag.id : sel;
+    return list.slice().sort((a, b) => (a.id === id) - (b.id === id));
+  };
   function drawTimeline() {
-    stackLines();
+    stackAll();
     const { w, h } = fitCanvas(tlCv, tctx);
     const ctx = tctx;
     const top = TL.top, bot = h - TL.rulerH;
@@ -2061,8 +2079,7 @@
     }
 
     // 가사·대사 줄
-    for (const c of project.lines) {
-      if (c.time === null) continue;
+    for (const c of onTop(MARKS.line.list(), S.selLine)) {
       const x0 = tx(c.time), lw = Math.max(3, c.dur * S.tl.pps - 1);
       if (x0 + lw < 0 || x0 > w) continue;
       const on = c.id === S.selLine, y0 = TL.top - ROW * (TL.lane.get(c.id) + 1);
@@ -2082,34 +2099,34 @@
     }
 
     // 순간 조명 효과
-    if (project.stage.lit) for (const c of project.fx) {
-      const x0 = tx(c.time), x1 = tx(c.time + c.dur);
+    for (const c of onTop(MARKS.fx.list())) {
+      const x0 = tx(c.time), x1 = tx(c.time + c.dur), cy = markY(c);
       if (x1 < 0 || x0 > w) continue;
       ctx.fillStyle = 'rgba(251, 146, 60, .6)';
-      ctx.fillRect(x0, TL.cy - 1.5, Math.max(1, x1 - x0), 3);
+      ctx.fillRect(x0, cy - 1.5, Math.max(1, x1 - x0), 3);
       ctx.beginPath();
-      ctx.moveTo(x0, TL.cy - 7); ctx.lineTo(x0 + 6, TL.cy); ctx.lineTo(x0, TL.cy + 7); ctx.lineTo(x0 - 6, TL.cy);
+      ctx.moveTo(x0, cy - 7); ctx.lineTo(x0 + 6, cy); ctx.lineTo(x0, cy + 7); ctx.lineTo(x0 - 6, cy);
       ctx.closePath();
       ctx.fillStyle = '#fb923c';
       ctx.fill();
     }
 
     // 코멘트 표시
-    for (const c of project.comments) {
-      const x0 = tx(c.time), x1 = tx(c.time + c.dur);
+    for (const c of onTop(project.comments, S.selComment)) {
+      const x0 = tx(c.time), x1 = tx(c.time + c.dur), cy = markY(c);
       if (x1 < 0 || x0 > w) continue;
       const on = c.id === S.selComment;
       ctx.fillStyle = on ? 'rgba(167, 139, 250, .7)' : 'rgba(167, 139, 250, .35)';
-      ctx.fillRect(x0, TL.cy - 1.5, Math.max(1, x1 - x0), 3);
+      ctx.fillRect(x0, cy - 1.5, Math.max(1, x1 - x0), 3);
       ctx.beginPath();
-      ctx.arc(x0, TL.cy, on ? 7 : 6, 0, Math.PI * 2);
+      ctx.arc(x0, cy, on ? 7 : 6, 0, Math.PI * 2);
       ctx.fillStyle = on ? '#c4b5fd' : '#a78bfa';
       ctx.fill();
       ctx.fillStyle = '#160b2e';
       ctx.font = '700 9px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('…', x0, TL.cy - 1);
+      ctx.fillText('…', x0, cy - 1);
     }
 
     // 눈금
@@ -2498,15 +2515,19 @@
   /** (x, y) 에 있는 코멘트·조명 효과·가사 표시 */
   function hitMark(x, y) {
     const inBar = (c) => x >= tx(c.time) && x <= tx(c.time + c.dur);
-    if (Math.abs(y - TL.cy) <= (touchMode ? 13 : 9)) {
+    const row = clamp(Math.round((y - TL.cy) / MROW), 0, TL.marks - 1); // 가장 가까운 층
+    if (Math.abs(y - TL.cy - row * MROW) <= (touchMode ? 13 : 9)) {
+      const here = (c) => TL.lane.get(c.id) === TL.marks - 1 - row;
       let best = null, bd = touchMode ? 16 : 9;
-      for (const kind of ['fx', 'comment']) for (const c of MARKS[kind].list()) {
+      for (const kind of ['fx', 'comment']) for (const c of MARKS[kind].list().filter(here)) {
         const d = Math.abs(tx(c.time) - x);
         if (d <= bd) { bd = d; best = { kind, c }; }
       }
       if (best) return best;
-      const c = project.comments.filter(inBar).pop(); // 보이는 시간을 나타내는 줄
-      if (c) return { kind: 'comment', c };
+      for (const kind of ['comment', 'fx']) { // 길이를 나타내는 줄
+        const c = MARKS[kind].list().filter((o) => here(o) && inBar(o)).pop();
+        if (c) return { kind, c };
+      }
     }
     if (TL.rows && y >= TL.top - ROW * TL.rows - 2 && y < TL.top - 1) {
       const n = Math.min(TL.rows - 1, Math.floor((TL.top - 1 - y) / ROW));
@@ -2605,6 +2626,7 @@
     if (tdrag.kind === 'mark') {
       const m = MARKS[tdrag.mark], c = m.list().find((o) => o.id === tdrag.id);
       if (c && tdrag.moved) {
+        TL.last = c.id;
         m.sort();
         commit();
       } else if (c) {
