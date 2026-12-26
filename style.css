@@ -59,7 +59,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .side.collapsed { display: none; }
 .tabs { display: flex; border-bottom: 1px solid var(--line); }
-.tab { flex: 1; background: none; border: none; padding: 10px 0; cursor: pointer; color: var(--muted); border-bottom: 2px solid transparent; }
+.tab { flex: 1 1 auto; font-size: 14px; background: none; border: none; padding: 10px 0; cursor: pointer; color: var(--muted); border-bottom: 2px solid transparent; }
 .tab.active { color: var(--text); border-bottom-color: var(--accent); }
 .tab-page { display: none; padding: 12px; overflow-y: auto; overflow-x: hidden; flex: 1; }
 .tab-page.active { display: block; }
@@ -132,6 +132,7 @@ input[type=color] { width: 36px; height: 34px; padding: 2px; border: 1px solid v
   background: rgba(167, 139, 250, .92); color: #160b2e; padding: 6px 14px; border-radius: 12px;
   font-size: 14px; font-weight: 600; text-align: center; white-space: pre-wrap; box-shadow: 0 4px 16px rgba(0,0,0,.35);
 }
+.comment-overlay div.line { background: rgba(253, 224, 71, .95); color: #1c1917; }
 .comment-overlay div.note { background: rgba(32, 37, 45, .92); color: var(--text); font-weight: 400; border: 1px solid var(--line); }
 
 .formation-list li {
@@ -209,6 +210,49 @@ dialog ul { padding-left: 18px; }
   padding: 4px 12px; border-radius: 999px; cursor: pointer;
 }
 .seg button.on { background: var(--accent); color: #062723; }
+.grow { flex: 1; }
+.wide { width: 100%; margin-bottom: 6px; }
+.comment-list .head > b, .comment-list .head > select { flex: 1; font-size: 13px; min-width: 0; }
+.comment-list .go:disabled { color: var(--muted); cursor: default; }
+.comment-list .now { margin-left: auto; padding: 4px 8px; }
+#lineList .meta { white-space: nowrap; gap: 4px; }
+#lineList .meta input { width: 54px; padding: 6px 5px; }
+.who { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.who button { display: flex; align-items: center; gap: 5px; min-height: 30px; padding: 2px 9px; font-size: 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--panel); color: var(--muted); cursor: pointer; }
+.who button.on { border-color: #fde047; color: var(--text); background: rgba(253, 224, 71, .14); }
+.who i { width: 9px; height: 9px; border-radius: 50%; }
+#cueDialog { width: min(980px, 94vw); max-width: 94vw; }
+.cue-kinds { display: flex; gap: 6px; margin-bottom: 10px; }
+.cue-kinds .on { border-color: var(--accent); color: var(--accent); }
+.cue-body { max-height: 60vh; overflow: auto; margin-bottom: 12px; }
+.cue-body table { border-collapse: collapse; width: 100%; font-size: 13px; line-height: 1.45; }
+.cue-body th { position: sticky; top: 0; background: var(--panel-2); text-align: left; white-space: nowrap; }
+.cue-body th, .cue-body td { border: 1px solid var(--line); padding: 6px 8px; vertical-align: top; }
+.cue-body td { white-space: pre-line; min-width: 44px; }
+.cue-body td:nth-child(n+3) { min-width: 100px; }
+#printArea { display: none; }
+@media print {
+  html, body { height: auto; overflow: visible; background: #fff; color: #000; }
+  body > *:not(#printArea) { display: none !important; }
+  #printArea { display: block; font-size: 10.5pt; }
+  #printArea h1 { font-size: 15pt; margin: 0 0 10px; }
+  #printArea table { border-collapse: collapse; width: 100%; }
+  #printArea th, #printArea td { border: 1px solid #999; padding: 4px 6px; text-align: left; vertical-align: top; white-space: pre-line; }
+  #printArea th { background: #eee; }
+  #printArea tr { break-inside: avoid; }
+  #printArea thead { display: table-header-group; }
+}
+.pose { display: flex; gap: 10px; }
+.dir-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; flex: 1; }
+.dir-grid button { min-height: 38px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); font-size: 17px; cursor: pointer; }
+.pose-col { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.pose-col .btn { padding: 4px 6px; flex: 1; }
+.pose-col .turns { display: flex; gap: 4px; flex: 1; }
+#poseBox button.on { border-color: var(--accent); color: var(--accent); background: rgba(45, 212, 191, .12); }
+#poseBox button:disabled { opacity: .35; cursor: default; }
+#poseWho { color: var(--accent); font-weight: 400; margin-left: 4px; }
+.prop-list .dims label.check { margin: 0 0 0 6px; font-size: 12px; }
+.prop-list .dims label.check input { width: auto; }
 .scr-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 6px; }
 .scr-grid:empty { display: none; }
 .scr-tile { position: relative; }

@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=22">
+<link rel="stylesheet" href="style.css?v=23">
 </head>
 <body>
 <div id="app">
@@ -23,6 +23,7 @@
       <button class="btn" id="btnNew" title="새 작품">새 작품</button>
       <button class="btn" id="btnImport" title="파일에서 불러오기">불러오기</button>
       <button class="btn" id="btnExport" title="파일로 내보내기">내보내기</button>
+      <button class="btn" id="btnCue" title="큐시트 보기와 인쇄">📋 큐시트</button>
       <button class="btn" id="btnVideo" title="영상 파일로 저장">🎬 영상</button>
       <button class="icon-btn" id="btnHelp" title="도움말" aria-label="도움말">?</button>
     </div>
@@ -38,6 +39,7 @@
         <button class="tab" data-tab="formation" role="tab">대형</button>
         <button class="tab" data-tab="props" role="tab">소품</button>
         <button class="tab" data-tab="lights" role="tab">조명</button>
+        <button class="tab" data-tab="lines" role="tab">가사</button>
         <button class="tab" data-tab="comments" role="tab">코멘트</button>
         <button class="tab" data-tab="stage" role="tab">무대</button>
       </nav>
@@ -49,6 +51,23 @@
           <button class="btn primary" id="btnAddDancer">추가</button>
         </div>
         <div class="swatches" id="swatches"></div>
+        <div id="poseBox" hidden>
+          <h4>보는 방향과 자세 <span id="poseWho"></span></h4>
+          <div class="pose">
+            <div class="dir-grid" role="group" aria-label="보는 방향">
+              <button data-dir="315" aria-label="왼쪽 앞">↖</button><button data-dir="0" aria-label="객석 쪽">↑</button><button data-dir="45" aria-label="오른쪽 앞">↗</button>
+              <button data-dir="270" aria-label="왼쪽">←</button><button data-meet="1" title="고른 사람들이 가운데를 보고 마주 봅니다" aria-label="서로 마주 보기">◎</button><button data-dir="90" aria-label="오른쪽">→</button>
+              <button data-dir="225" aria-label="왼쪽 뒤">↙</button><button data-dir="180" aria-label="무대 뒤쪽">↓</button><button data-dir="135" aria-label="오른쪽 뒤">↘</button>
+            </div>
+            <div class="pose-col">
+              <button class="btn" data-pose="stand">서기</button>
+              <button class="btn" data-pose="sit">앉기</button>
+              <button class="btn" data-pose="low">엎드리기</button>
+              <div class="turns"><button class="btn" data-turn="-15" title="왼쪽으로 15도">↺</button><button class="btn" data-turn="15" title="오른쪽으로 15도">↻</button></div>
+            </div>
+          </div>
+          <p class="hint">↑가 객석 쪽이고, ◎는 서로 마주 보기입니다. 지금 대형에만 바뀝니다.</p>
+        </div>
         <ul class="dancer-list" id="dancerList"></ul>
         <p class="hint">무대에서 동그라미를 끌어서 옮깁니다. Shift+클릭이나 빈 곳을 끌어서 여러 명을 고를 수 있습니다. 네모 안에 든 소품도 함께 골라집니다.</p>
       </section>
@@ -96,6 +115,7 @@
           <span class="unit">m</span>
           <button class="btn primary" id="btnAddProp">추가</button>
         </div>
+        <button class="btn block" id="btnAddRiser">단상 추가 (올라설 수 있는 받침)</button>
         <ul class="prop-list" id="propList"></ul>
         <p class="hint">소품도 대형마다 자리를 따로 가집니다. 무대에서 끌어 옮기면 지금 대형에만 바뀌고, 재생하면 대형 사이에서 함께 움직입니다. 소품을 고르고 아래 도구(회전, 넓히기 등)를 누르면 소품에도 적용됩니다.</p>
       </section>
@@ -105,6 +125,9 @@
         <p class="hint">켜면 대형마다 조명을 따로 정할 수 있고, 재생하면 대형 사이에서 부드럽게 바뀝니다. 저장한 영상에도 나옵니다.</p>
         <div id="lightFields" hidden>
           <p class="where" id="lWhere"></p>
+          <label id="lHowBox">앞 대형에서 바뀌는 방식
+            <select id="lHow" class="need-f"><option value="soft">이동하는 동안 서서히</option><option value="cut">도착할 때 바로</option><option value="lead">출발할 때 바로</option></select>
+          </label>
           <h4>전체 조명</h4>
           <div class="moods" id="lMoods"></div>
           <div class="slide"><input type="color" id="lWashColor" class="need-f" title="전체 조명 색"><input type="range" id="lWashLevel" class="need-f" min="0" max="100" aria-label="전체 조명 밝기"><b id="lWashPct"></b></div>
@@ -115,9 +138,29 @@
           <ul class="prop-list" id="lightList"></ul>
           <p class="hint">댄서를 먼저 고르고 추가하면 그 댄서를 따라갑니다. 고정한 조명은 이 탭을 연 채 무대의 마름모를 끌어 옮깁니다. 끄고 싶은 대형에서는 밝기를 0으로 두세요.</p>
           </div>
+          <h4>순간 효과 (지금 시간에 넣기)</h4>
+          <div class="row" id="fxAdd"><button class="btn grow" data-fx="black">암전</button><button class="btn grow" data-fx="flash">번쩍</button><button class="btn grow" data-fx="strobe">깜빡이기</button></div>
+          <ul class="comment-list" id="fxList"></ul>
           <button class="btn block need-f" id="btnLightAll">이 조명을 모든 대형에 적용</button>
           <p class="hint">편집할 때는 어두워도 댄서가 보이게 조금 밝게 나오고, 재생과 영상에서는 정한 밝기대로 나옵니다.</p>
         </div>
+      </section>
+
+      <section class="tab-page" id="tab-lines">
+        <textarea id="lineText" class="wide" rows="3" placeholder="가사나 대사. 여러 줄을 붙여넣으면 한 줄씩 나뉩니다"></textarea>
+        <div class="row">
+          <select id="lineKind" aria-label="종류"><option value="song">가사</option><option value="talk">대사</option></select>
+          <button class="btn primary grow" id="btnLineAdd">넣기</button>
+        </div>
+        <p class="hint">한 줄이면 지금 시간에 들어갑니다. 댄서를 먼저 고르고 넣으면 그 사람 몫이 됩니다.</p>
+        <h4>들으면서 시간 맞추기</h4>
+        <div class="row">
+          <button class="btn" id="btnLinePlay">재생 / 멈춤</button>
+          <button class="btn primary grow" id="btnLineTap">다음 줄 시작</button>
+        </div>
+        <p class="hint" id="lineNext"></p>
+        <ul class="comment-list" id="lineList"></ul>
+        <p class="hint">부르는 동안 그 댄서의 이름이 노랗게 바뀌고, 무대 아래에 글이 나옵니다.</p>
       </section>
 
       <section class="tab-page" id="tab-comments">
@@ -213,6 +256,7 @@
       </div>
 
       <div class="tools" id="tools">
+        <button class="tool" data-tool="pose" title="고른 댄서가 보는 방향과 앉기·서기를 바꿉니다"><span>☺</span>방향·자세</button>
         <button class="tool" data-tool="swap" title="고른 둘의 자리를 바꿉니다"><span>⇅</span>자리 바꾸기</button>
         <button class="tool" data-tool="rotate" title="고른 댄서와 소품을 15도 돌립니다"><span>⟳</span>회전</button>
         <button class="tool" data-tool="expand" title="간격을 넓힙니다"><span>⤢</span>넓히기</button>
@@ -246,6 +290,7 @@
       <label class="check"><input type="checkbox" id="vMusic" checked> <span id="vMusicLabel">음악 넣기</span></label>
       <label class="check"><input type="checkbox" id="vPaths" checked> 동선 화살표 보이기</label>
       <label class="check"><input type="checkbox" id="vNotes" checked> 대형 메모도 화면에 띄우기</label>
+      <label class="check"><input type="checkbox" id="vLines" checked> 가사·대사도 화면에 띄우기</label>
       <label class="check"><input type="checkbox" id="vGhost"> 고스트도 보이기 (지금 고른 방식대로)</label>
       <label class="check"><input type="checkbox" id="vView3d"> 3D로 찍기 (지금 보는 각도 그대로)</label>
       <label class="check"><input type="checkbox" id="vMonitor" checked> 녹화하는 동안 소리 듣기</label>
@@ -266,6 +311,17 @@
     </div>
   </dialog>
 
+  <dialog id="cueDialog">
+    <div class="cue-kinds" id="cueKinds"><button class="btn" data-cue="all">전체</button><button class="btn" data-cue="light">조명</button><button class="btn" data-cue="line">가사·대사</button></div>
+    <div class="cue-body" id="cueBody"></div>
+    <div class="row end wrap">
+      <button class="btn" id="btnCueClose">닫기</button>
+      <button class="btn" id="btnCueCopy">표 복사</button>
+      <button class="btn" id="btnCueCsv">엑셀용 파일</button>
+      <button class="btn primary" id="btnCuePrint">인쇄</button>
+    </div>
+  </dialog>
+
   <dialog id="helpDialog">
     <h3>사용법 <small class="hint" id="verText"></small></h3>
     <ul>
@@ -273,8 +329,13 @@
       <li>아래 <b>타임라인</b>의 블록 하나가 대형 하나입니다. 블록을 누르면 그 대형으로 이동하고, 블록을 끌면 시간이 옮겨지며, 오른쪽 끝을 끌면 길이가 바뀝니다.</li>
       <li>블록 사이의 가늘어지는 구간이 <b>이동 시간</b>입니다. 재생하면 이 구간에서 다음 대형으로 움직입니다.</li>
       <li><b>♪ 음악</b>으로 노래 파일을 넣으면 파형이 보이고, 음악과 함께 재생됩니다.</li>
+      <li>댄서를 고르고 <b>방향·자세</b>에서 보는 방향과 서기·앉기·엎드리기를 정합니다. 2D에서는 뾰족한 쪽이 보는 방향입니다. 아무도 안 고르면 전원이 바뀝니다.</li>
+      <li>소품 탭의 <b>단상 추가</b>로 받침을 놓고 댄서를 그 위로 끌면 올라섭니다. 다른 소품도 "올라설 수 있음"을 켜면 됩니다.</li>
       <li><b>소품</b> 탭에서 의자·책상 같은 물체를 넣습니다. 소품도 대형마다 자리가 따로 있어서, 재생하면 대형 사이에서 함께 움직입니다.</li>
       <li><b>조명</b> 탭에서 조명을 켜면 대형마다 전체 조명의 색과 밝기, 핀 조명을 정합니다. 핀 조명은 자리를 고정하거나 댄서를 따라가게 할 수 있고, 3D에서는 빛줄기도 보입니다. 야외 무대에는 핀 조명이 없어 전체 조명만 나옵니다.</li>
+      <li>조명 탭에서 대형마다 <b>바뀌는 방식</b>(서서히, 바로)을 고르고, 원하는 시간에 암전·번쩍·깜빡이기를 넣을 수 있습니다.</li>
+      <li><b>가사</b> 탭에서 가사와 대사를 넣고 누가 하는지 고릅니다. 여러 줄을 붙여넣은 뒤 음악을 틀고 "다음 줄 시작"을 누르면 시간이 하나씩 맞춰집니다.</li>
+      <li>위쪽 <b>큐시트</b>에서 전체, 조명, 가사·대사 표를 보고 인쇄하거나 엑셀용 파일로 저장합니다. 대형·조명·가사를 고치면 표도 따라 바뀝니다.</li>
       <li><b>💬 코멘트</b>는 지금 시간에 메모를 붙입니다. 재생하면 정한 시간 동안 무대 아래에 뜹니다. 대형 탭의 메모도 재생 중에 함께 보입니다.</li>
       <li><b>고스트</b>를 켜면 이전·다음 대형의 자리가 흐린 동그라미로 보입니다(점선 = 이전, 채운 것 = 다음). 다음 자리를 보면서 지금 대형을 잡을 때 씁니다. 단축키 G.</li>
       <li>무대 오른쪽 위 <b>3D</b>를 누르면 입체로 봅니다. 댄서나 소품을 끌면 옮겨지고, 빈 곳을 끌면 화면이 돌아갑니다. 휠이나 두 손가락으로 확대하고, 빈 곳을 두 번 누르면 정면으로 돌아옵니다. <b>여러 명</b>을 누르거나 Shift를 누른 채 빈 곳을 끌면 네모로 댄서와 소품을 함께 고릅니다. 단축키 3.</li>
@@ -289,6 +350,7 @@
     <form method="dialog"><button class="btn primary">닫기</button></form>
   </dialog>
 </div>
-<script src="app.js?v=38"></script>
+<div id="printArea"></div>
+<script src="app.js?v=39"></script>
 </body>
 </html>

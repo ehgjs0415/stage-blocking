@@ -22,6 +22,10 @@
   const WASH0 = { color: '#ffffff', level: 0.5 };
   const LIGHT0 = { x: 0, y: 0, r: 1.5, level: 0.9, color: '#fff3d6', follow: '' };
   const LIGHT_FROM = { top: '바로 위에서', front: '객석 쪽에서', back: '무대 뒤에서' };
+  /** 앞 대형의 조명에서 넘어오는 방식 */
+  const LIGHT_IN = { soft: '이동하는 동안 서서히', cut: '도착할 때 바로', lead: '출발할 때 바로' };
+  /** 정한 시간에 잠깐 들어가는 조명 효과 */
+  const FX = { black: { name: '암전', dur: 1 }, flash: { name: '번쩍', dur: 0.6 }, strobe: { name: '깜빡이기', dur: 2 } };
   const hexOr = (v, d) => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : d);
   const unit = (v, d) => (Number.isFinite(Number(v)) && v !== null ? clamp(Number(v), 0, 1) : d);
   const cleanLight = (l) => ({
@@ -44,6 +48,8 @@
       props: [],
       lights: [],
       images: [],
+      fx: [],
+      lines: [],
       comments: [],
       formations: [
         { id: uid(), name: '대형 1', start: 0, dur: 4, note: '', positions: pos([[-2, 0], [0, 0], [2, 0]]), propPos: {} },
@@ -82,6 +88,7 @@
         positions: typeof f.positions === 'object' && f.positions ? f.positions : {},
         propPos: typeof f.propPos === 'object' && f.propPos ? f.propPos : {},
         lights: Object.fromEntries(Object.entries(f.lights && typeof f.lights === 'object' ? f.lights : {}).filter(([, l]) => l).map(([id, l]) => [id, cleanLight(l)])),
+        lightIn: LIGHT_IN[f.lightIn] ? f.lightIn : 'soft',
         ...(f.wash ? { wash: { color: hexOr(f.wash.color, WASH0.color), level: unit(f.wash.level, WASH0.level) } } : {}),
       }))
       : [];
@@ -94,6 +101,8 @@
         shape: o.shape === 'circle' ? 'circle' : 'rect',
         w: clamp(Number(o.w) || 1, 0.2, 10),
         h: clamp(Number(o.h) || 0.6, 0.2, 10),
+        z: clamp(Number(o.z) || (o.shape === 'circle' ? 0.5 : 0.45), 0.05, 3),
+        step: !!o.step,
       }))
       : [];
     const comments = Array.isArray(p.comments)
@@ -107,7 +116,16 @@
     const lights = Array.isArray(p.lights)
       ? p.lights.filter((l) => l && l.id).map((l) => ({ id: String(l.id), name: String(l.name || '핀 조명'), from: LIGHT_FROM[l.from] ? l.from : 'top' }))
       : [];
-    return { name: String(p.name || '새 작품'), stage, dancers, props, lights, images, comments, formations };
+    const fx = (Array.isArray(p.fx) ? p.fx : []).filter((c) => c && c.id && FX[c.type]).map((c) => ({
+      id: String(c.id), type: c.type, time: Math.max(0, Number(c.time) || 0), dur: clamp(Number(c.dur) || FX[c.type].dur, 0.1, 60),
+    }));
+    const lines = (Array.isArray(p.lines) ? p.lines : []).filter((c) => c && c.id).map((c) => ({
+      id: String(c.id), kind: c.kind === 'talk' ? 'talk' : 'song', text: String(c.text || ''),
+      time: c.time === null || !Number.isFinite(Number(c.time)) ? null : Math.max(0, Number(c.time)),
+      dur: clamp(Number(c.dur) || 3, 0.3, 60),
+      who: (Array.isArray(c.who) ? c.who : []).map(String).filter((id) => dancers.some((d) => d.id === id)),
+    }));
+    return { name: String(p.name || '새 작품'), stage, dancers, props, lights, images, fx, lines, comments, formations };
   }
 
   function loadProject() {
@@ -230,6 +248,20 @@
     return { x: 0, y: 0 };
   }
 
+  /** 자세: s 는 키의 비율 */
+  const POSES = { stand: { name: '서기', s: 1 }, sit: { name: '앉기', s: 0.62 }, low: { name: '엎드리기', s: 0.3 } };
+  const DIR_NAMES = ['정면', '오른쪽 앞', '오른쪽', '오른쪽 뒤', '뒤', '왼쪽 뒤', '왼쪽', '왼쪽 앞'];
+  const normDir = (a) => ((Math.round(a) % 360) + 360) % 360;
+  /** 대형 fi 에서 댄서의 자리와 모습. dir: 보는 방향(0 객석, 90 객석에서 본 오른쪽), e: 딛고 선 높이(m), s: 키 비율, on: 올라선 소품 */
+  function poseAt(fi, id) {
+    const p = posOf(fi, id);
+    let e = 0, on = null;
+    for (const o of project.props) {
+      if (o.step && o.z > e && insideProp(o, propPosOf(fi, o.id), p, 0)) { e = o.z; on = o.id; }
+    }
+    return { ...p, dir: p.dir || 0, e, on, s: (POSES[p.pose] || POSES.stand).s };
+  }
+
   /** 대형 fi 에서 소품의 위치(없으면 앞뒤 대형에서 빌려 옴) */
   function propPosOf(fi, id) {
     const list = fs();
@@ -253,18 +285,41 @@
   /** 시간 t 의 조명. fr 은 같은 시간의 댄서 자리(따라가는 조명에 씀) */
   function lightsAt(fr) {
     const two = fr.mode === 't';
-    const i = two ? fr.from : fr.i, j = two ? fr.to : fr.i, k = two ? fr.k : 0;
+    const i = two ? fr.from : fr.i, j = two ? fr.to : fr.i;
+    const how = two ? fs()[j].lightIn : 'soft';
+    const k = !two || how === 'cut' ? 0 : how === 'lead' ? 1 : fr.k;
     const mix = (a, b) => a + (b - a) * k;
     const mixC = (a, b) => { const p = rgbOf(a), q = rgbOf(b); return p.map((v, n) => mix(v, q[n])); };
     const w0 = washOf(i), w1 = washOf(j);
     const at = (l) => (l.follow && fr.pos[l.follow]) || l;
-    return {
+    return withFx(fr.t, {
       wash: { rgb: mixC(w0.color, w1.color), level: mix(w0.level, w1.level) },
       spots: (outdoor() ? [] : project.lights).map((o) => {
         const a = lightOf(i, o.id), b = lightOf(j, o.id), p = at(a), q = at(b);
         return { id: o.id, name: o.name, from: o.from, x: mix(p.x, q.x), y: mix(p.y, q.y), r: mix(a.r, b.r), level: mix(a.level, b.level), rgb: mixC(a.color, b.color), follow: !!(a.follow && fr.pos[a.follow]) };
       }),
-    };
+    });
+  }
+  /** 시간 t 에 걸린 순간 효과를 조명에 얹음 */
+  function withFx(t, L) {
+    L.flash = 0;
+    let off = false;
+    for (const c of project.fx) {
+      const u = t - c.time;
+      if (u < -1e-6 || u >= c.dur) continue;
+      if (c.type === 'black') off = true;
+      else if (c.type === 'flash') L.flash = Math.max(L.flash, 1 - u / c.dur);
+      else if ((u * 3) % 1 < 0.5) L.flash = 1; // 1초에 3번까지만: 더 빠르면 보는 사람에게 위험할 수 있음
+      else off = true;
+    }
+    if (L.flash) {
+      L.wash.level += (1 - L.wash.level) * L.flash;
+      L.wash.rgb = L.wash.rgb.map((c) => c + (255 - c) * L.flash);
+    } else if (off) {
+      L.wash.level = 0;
+      for (const s of L.spots) s.level = 0;
+    }
+    return L;
   }
   /** 편집할 대형의 조명 표(빠진 것은 채워 넣음) */
   function editLights(fi) {
@@ -278,10 +333,10 @@
   /** 시간 t 의 모든 댄서·소품 위치와 구간 정보 */
   function frameAt(t) {
     const list = fs();
-    const out = { pos: {}, props: {}, mode: 'none', i: -1, from: -1, to: -1, k: 0 };
+    const out = { t, pos: {}, props: {}, mode: 'none', i: -1, from: -1, to: -1, k: 0 };
     if (!list.length) return out;
     const fill = (fi) => {
-      for (const d of project.dancers) out.pos[d.id] = posOf(fi, d.id);
+      for (const d of project.dancers) out.pos[d.id] = poseAt(fi, d.id);
       for (const o of project.props) out.props[o.id] = propPosOf(fi, o.id);
     };
     let i = idxAt(t);
@@ -294,9 +349,10 @@
         const k = span > 0 ? ease(clamp((t - a) / span, 0, 1)) : 1;
         out.mode = 't'; out.from = i - 1; out.to = i; out.k = k;
         for (const d of project.dancers) {
-          const p = posOf(i - 1, d.id);
-          const q = posOf(i, d.id);
-          out.pos[d.id] = along(p, q, k);
+          const p = poseAt(i - 1, d.id);
+          const q = poseAt(i, d.id);
+          const turn = ((q.dir - p.dir + 540) % 360) - 180; // 가까운 쪽으로 돎
+          out.pos[d.id] = { ...along(p, q, k), dir: p.dir + turn * k, e: p.e + (q.e - p.e) * k, s: p.s + (q.s - p.s) * k, on: q.on || p.on, pose: k < 0.5 ? p.pose : q.pose };
         }
         for (const o of project.props) {
           const p = propPosOf(i - 1, o.id);
@@ -1106,6 +1162,7 @@
       ctx.fillStyle = g;
       for (const k of [1, 0.7]) { poly(ctx, hull([src, ...ring(s, k)])); ctx.fill(); }
     }
+    if (L.flash) { ctx.fillStyle = `rgba(255, 255, 255, ${0.3 * L.flash})`; ctx.fillRect(0, 0, w, h); }
     ctx.restore();
   }
 
@@ -1217,13 +1274,14 @@
     if (!st.truss && !o.cam.seat) ctx.fillText('무대 뒤', lb.x, lb.y);
 
     const bodyR = clamp(st.dot / 2, 0.15, 0.4);
-    const floorCircle = (x, y, rad, n = 24) => {
+    const floorCircle = (x, y, rad, n = 24, z = 0) => {
       const pts = [];
-      for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; pts.push(P(x + Math.cos(a) * rad, y + Math.sin(a) * rad, 0.01)); }
+      for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; pts.push(P(x + Math.cos(a) * rad, y + Math.sin(a) * rad, z + 0.01)); }
       return pts;
     };
 
     const Lt = lighting(fr, o.live && !S.playing);
+    const voices = voicesAt(fr.t);
     if (Lt) drawLight3D(ctx, w, h, P, Lt, edge, fr);
     const tone = (hex, p) => (Lt ? Lt.tint(hex, p) : hex);
 
@@ -1259,7 +1317,7 @@
     const gh = ghostRefs(fr, o.ghost);
     for (const g of gh) {
       for (const d of project.dancers) {
-        const gp = posOf(g.i, d.id), cur = fr.pos[d.id] || { x: 0, y: 0 };
+        const gp = poseAt(g.i, d.id), cur = fr.pos[d.id] || { x: 0, y: 0 };
         if (Math.hypot(gp.x - cur.x, gp.y - cur.y) < bodyR * 1.2) continue;
         items.push({ z: P(gp.x, gp.y, 0.8).z, draw: () => drawFigure(d, gp, g.kind === 'next' ? 0.28 : 0.16, g.kind) });
       }
@@ -1270,7 +1328,10 @@
     }
     for (const d of project.dancers) {
       const p = fr.pos[d.id] || { x: 0, y: 0 };
-      items.push({ z: P(p.x, p.y, 0.8).z, draw: () => drawFigure(d, p, 1, null) });
+      let z = P(p.x, p.y, 0.8).z;
+      const on = p.on && fr.props[p.on];
+      if (on) z = Math.min(z, P(on.x, on.y, 0.2).z - 0.01); // 올라선 사람은 단상보다 나중에
+      items.push({ z, draw: () => drawFigure(d, p, 1, null) });
     }
     for (const m of wedges()) items.push({ z: P(m.x, m.y, 0.2).z, draw: () => drawWedge(m) });
     items.sort((a, b) => b.z - a.z).forEach((it) => it.draw());
@@ -1299,10 +1360,11 @@
 
     function drawFigure(d, p, alpha, ghostKind) {
       const col = ghostKind ? d.color : tone(d.color, p);
+      const e = p.e || 0, s = p.s || 1, seeTop = P.eye.z > e + 0.03;
       ctx.save();
       ctx.globalAlpha = alpha;
       // 그림자
-      if (under) ctx.beginPath(); else poly(ctx, floorCircle(p.x, p.y, bodyR * 1.1));
+      if (!seeTop) ctx.beginPath(); else poly(ctx, floorCircle(p.x, p.y, bodyR * 1.1, 24, e));
       ctx.fillStyle = ghostKind ? 'rgba(0,0,0,0)' : 'rgba(0, 0, 0, .45)';
       ctx.fill();
       if (ghostKind) {
@@ -1314,7 +1376,7 @@
         ctx.setLineDash([]);
         ctx.globalAlpha = alpha;
       }
-      const base = P(p.x, p.y, 0.05), top = P(p.x, p.y, 1.3), head = P(p.x, p.y, 1.55);
+      const base = P(p.x, p.y, e + 0.05), top = P(p.x, p.y, e + 1.3 * s), head = P(p.x, p.y, e + 1.55 * s);
       const bw = Math.max(3, P.size(bodyR, base.z));
       const tw = Math.max(3, P.size(bodyR * 0.85, top.z));
       const hr = Math.max(3, P.size(bodyR * 0.55, head.z));
@@ -1340,15 +1402,44 @@
       ctx.arc(head.x, head.y, hr, 0, Math.PI * 2);
       ctx.fillStyle = hg;
       ctx.fill();
-      if (o.live && !ghostKind && !under && S.sel.has(d.id)) {
+      if (!ghostKind) { // 앞뒤를 알아볼 수 있게 얼굴과 가슴을 그림
+        const a = ((p.dir || 0) * Math.PI) / 180, f = { x: Math.sin(a), y: -Math.cos(a) };
+        const R = bodyR * 0.55, hz = e + 1.55 * s;
+        const v = { x: P.eye.x - p.x, y: P.eye.y - p.y, z: P.eye.z - hz };
+        const front = (f.x * v.x + f.y * v.y) / (Math.hypot(v.x, v.y, v.z) || 1);
+        if (front > 0.05) {
+          const c = P(p.x + f.x * R * 0.6, p.y + f.y * R * 0.6, hz);
+          ctx.beginPath();
+          ctx.ellipse(c.x, c.y, Math.max(0.5, hr * 0.72 * front), hr * 0.74, 0, 0, Math.PI * 2);
+          ctx.fillStyle = tone('#f6d7bd', p);
+          ctx.fill();
+          if (hr > 4.5) {
+            ctx.fillStyle = 'rgba(20, 16, 14, .85)';
+            for (const k of [-0.32, 0.32]) {
+              const q = P(p.x + f.x * R * 0.85 + Math.cos(a) * R * k, p.y + f.y * R * 0.85 + Math.sin(a) * R * k, hz + R * 0.1);
+              ctx.beginPath(); ctx.arc(q.x, q.y, Math.max(0.7, hr * 0.11), 0, Math.PI * 2); ctx.fill();
+            }
+          }
+          const ch = P(p.x + f.x * bodyR * 0.8, p.y + f.y * bodyR * 0.8, e + 1.02 * s);
+          ctx.beginPath();
+          ctx.ellipse(ch.x, ch.y, Math.max(0.5, tw * 0.42 * front), Math.max(1, P.size(0.16 * s, ch.z)), 0, 0, Math.PI * 2);
+          ctx.fillStyle = shade(col, Lt ? 0.3 : 0.55);
+          ctx.fill();
+        } else if (front < -0.05) {
+          ctx.beginPath(); ctx.arc(head.x, head.y, hr, 0, Math.PI * 2);
+          ctx.fillStyle = shade(col, -0.5);
+          ctx.fill();
+        }
+      }
+      if (o.live && !ghostKind && seeTop && S.sel.has(d.id)) {
         ctx.globalAlpha = 1;
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 2;
-        poly(ctx, floorCircle(p.x, p.y, bodyR * 1.5));
+        poly(ctx, floorCircle(p.x, p.y, bodyR * 1.5, 24, e));
         ctx.stroke();
       }
       if (project.stage.names && !ghostKind) {
-        const lp = P(p.x, p.y, 1.55);
+        const lp = head;
         ctx.globalAlpha = ghostKind ? Math.min(1, alpha * 2.2) : 1;
         ctx.font = ghostKind ? '11px system-ui, sans-serif' : '600 12px system-ui, sans-serif';
         ctx.textAlign = 'center';
@@ -1356,7 +1447,7 @@
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(17, 20, 24, .85)';
         ctx.strokeText(d.name, lp.x, lp.y - hr - 3);
-        ctx.fillStyle = '#e7ebf0';
+        ctx.fillStyle = voices.has(d.id) ? '#fde047' : '#e7ebf0';
         ctx.fillText(d.name, lp.x, lp.y - hr - 3);
       }
       ctx.restore();
@@ -1364,7 +1455,7 @@
 
     function drawProp(pr, p) {
       const col = tone(pr.color, p);
-      const H = pr.shape === 'circle' ? 0.5 : 0.45;
+      const H = pr.z;
       const wp = propOutline(pr, p);
       const bot = wp.map((q) => P(q.x, q.y, 0)), topP = wp.map((q) => P(q.x, q.y, H));
       const faces = [];
@@ -1411,7 +1502,7 @@
     const bodyR = clamp(project.stage.dot / 2, 0.15, 0.4);
     const list = project.dancers.map((d) => {
       const p = fr.pos[d.id] || { x: 0, y: 0 };
-      const a = P(p.x, p.y, 0), b = P(p.x, p.y, 1.7), r = P.size(bodyR, a.z);
+      const a = P(p.x, p.y, p.e || 0), b = P(p.x, p.y, (p.e || 0) + 1.7 * (p.s || 1)), r = P.size(bodyR, a.z);
       return { d, x: a.x, r, y0: b.y, y1: a.y, z: a.z };
     });
     return list.filter((m) => {
@@ -1566,6 +1657,7 @@
     const r = dotR();
     const live = !v;
     const Lt = lighting(fr, live && !S.playing);
+    const voices = voicesAt(fr.t);
     const tone = (hex, p) => (Lt ? Lt.tint(hex, p) : hex);
     if (Lt) { // 바닥의 빛
       ctx.save();
@@ -1574,7 +1666,7 @@
       ctx.fillStyle = `rgba(4, 6, 9, ${Lt.dim})`;
       ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
       ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = rgba(Lt.wash.rgb, 0.22 * Lt.wash.level);
+      ctx.fillStyle = rgba(Lt.wash.rgb, 0.22 * Lt.wash.level + 0.3 * Lt.flash);
       ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
       for (const s of Lt.spots) {
         if (s.level < 0.01) continue;
@@ -1729,15 +1821,34 @@
         ctx.lineWidth = 2;
         ctx.stroke();
       }
+      { // 보는 방향(뾰족한 쪽)과 자세
+        const a = ((at.dir || 0) * Math.PI) / 180 - Math.PI / 2, tip = r + Math.max(6, r * 0.55);
+        ctx.beginPath();
+        ctx.moveTo(p.x + Math.cos(a) * tip, p.y + Math.sin(a) * tip);
+        ctx.lineTo(p.x + Math.cos(a - 0.5) * (r + 0.5), p.y + Math.sin(a - 0.5) * (r + 0.5));
+        ctx.lineTo(p.x + Math.cos(a + 0.5) * (r + 0.5), p.y + Math.sin(a + 0.5) * (r + 0.5));
+        ctx.closePath();
+        ctx.fillStyle = '#e7ebf0';
+        ctx.fill();
+        const mark = at.pose === 'sit' ? '앉' : at.pose === 'low' ? '엎' : at.e > 0.02 ? '▲' : '';
+        if (mark) {
+          ctx.font = `700 ${Math.round(r * 1.05)}px system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = 'rgba(10, 14, 18, .85)';
+          ctx.fillText(mark, p.x, p.y + 1);
+        }
+      }
       if (project.stage.names) {
         ctx.font = '600 12px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(17, 20, 24, .85)';
-        ctx.strokeText(d.name, p.x, p.y + r + 4);
-        ctx.fillStyle = '#e7ebf0';
-        ctx.fillText(d.name, p.x, p.y + r + 4);
+        const ny = p.y + r + (Math.cos(((at.dir || 0) * Math.PI) / 180) < -0.5 ? 6 + Math.max(4, r * 0.55) : 4); // 뒤를 보면 화살표가 아래에 있음
+        ctx.strokeText(d.name, p.x, ny);
+        ctx.fillStyle = voices.has(d.id) ? '#fde047' : '#e7ebf0';
+        ctx.fillText(d.name, p.x, ny);
       }
     }
 
@@ -1754,7 +1865,8 @@
   function updateCommentOverlay(fr) {
     const active = project.comments.filter((c) => S.time >= c.time - 1e-6 && S.time <= c.time + c.dur && c.text.trim());
     const note = S.playing && fr.mode === 'f' ? (fs()[fr.i].note || '').trim() : '';
-    const key = active.map((c) => c.id + c.text).join('|') + '#' + note;
+    const said = linesAt(S.time);
+    const key = active.map((c) => c.id + c.text).join('|') + '#' + note + '#' + said.map(lineLabel).join('|');
     if (key === overlayKey) return;
     overlayKey = key;
     const box = $('#commentOverlay');
@@ -1762,6 +1874,12 @@
     for (const c of active) {
       const div = document.createElement('div');
       div.textContent = c.text;
+      box.appendChild(div);
+    }
+    for (const c of said) {
+      const div = document.createElement('div');
+      div.className = 'line';
+      div.textContent = lineLabel(c);
       box.appendChild(div);
     }
     if (note) {
@@ -1789,6 +1907,7 @@
   const tt = (x) => (x - TL.left) / S.tl.pps + S.tl.scroll;
 
   function drawTimeline() {
+    TL.top = project.lines.some((c) => c.time !== null) ? 52 : 34; // 가사 줄이 들어갈 자리
     const { w, h } = fitCanvas(tlCv, tctx);
     const ctx = tctx;
     const top = TL.top, bot = h - TL.rulerH;
@@ -1869,6 +1988,40 @@
       }
     }
 
+    // 가사·대사 줄
+    for (const c of project.lines) {
+      if (c.time === null) continue;
+      const x0 = tx(c.time), lw = Math.max(3, c.dur * S.tl.pps - 1);
+      if (x0 + lw < 0 || x0 > w) continue;
+      const on = c.id === S.selLine;
+      roundRect(ctx, x0, TL.top - 15, lw, 13, 3);
+      ctx.fillStyle = on ? '#fde047' : c.kind === 'talk' ? 'rgba(125, 211, 252, .45)' : 'rgba(253, 224, 71, .4)';
+      ctx.fill();
+      if (lw > 14 && c.text) {
+        ctx.save();
+        ctx.clip();
+        ctx.font = '10px system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = on ? '#1c1917' : '#fefce8';
+        ctx.fillText(c.text, x0 + 3, TL.top - 8);
+        ctx.restore();
+      }
+    }
+
+    // 순간 조명 효과
+    if (project.stage.lit) for (const c of project.fx) {
+      const x0 = tx(c.time), x1 = tx(c.time + c.dur);
+      if (x1 < 0 || x0 > w) continue;
+      ctx.fillStyle = 'rgba(251, 146, 60, .6)';
+      ctx.fillRect(x0, TL.cy - 1.5, Math.max(1, x1 - x0), 3);
+      ctx.beginPath();
+      ctx.moveTo(x0, TL.cy - 7); ctx.lineTo(x0 + 6, TL.cy); ctx.lineTo(x0, TL.cy + 7); ctx.lineTo(x0 - 6, TL.cy);
+      ctx.closePath();
+      ctx.fillStyle = '#fb923c';
+      ctx.fill();
+    }
+
     // 코멘트 표시
     for (const c of project.comments) {
       const x0 = tx(c.time), x1 = tx(c.time + c.dur);
@@ -1932,6 +2085,7 @@
 
   function drawAll() {
     drawStage();
+    renderPose();
     drawTimeline();
     $('#timeLabel').textContent = fmtTime(S.time);
     updateToolState();
@@ -2046,17 +2200,18 @@
     const better = (c) => !best || c.off < best.off - 0.5 || (Math.abs(c.off - best.off) <= 0.5 && c.z < best.z);
     for (const d of project.dancers) {
       const w = fr.pos[d.id] || { x: 0, y: 0 };
-      const a = P(w.x, w.y, 0), b = P(w.x, w.y, 1.7);
+      const e = w.e || 0, tall = 1.7 * (w.s || 1);
+      const a = P(w.x, w.y, e), b = P(w.x, w.y, e + tall);
       const ex = b.x - a.x, ey = b.y - a.y, L = ex * ex + ey * ey;
       const k = L ? clamp(((sx - a.x) * ex + (sy - a.y) * ey) / L, 0, 1) : 0;
       const off = Math.max(0, Math.hypot(a.x + ex * k - sx, a.y + ey * k - sy) - P.size(bodyR, a.z));
-      const c = { d, off, z: a.z, h: 1.7 * k };
+      const c = { d, off, z: a.z, h: e + tall * k };
       if (off <= (touchMode ? 18 : 6) && better(c)) best = c;
     }
     for (const o of project.props) {
       const p = fr.props[o.id];
       if (!p) continue;
-      const H = o.shape === 'circle' ? 0.5 : 0.45, z = P(p.x, p.y, H).z;
+      const H = o.z, z = P(p.x, p.y, H).z;
       const pad = (touchMode ? 10 : 3) / P.size(1, z);
       for (const h of [H, H / 2, 0]) {
         const w = P.at(sx, sy, h);
@@ -2203,7 +2358,7 @@
         return clampPos(p);
       };
       const f = fs()[drag.fi];
-      for (const [id, p0] of Object.entries(drag.start)) f.positions[id] = moved(p0);
+      for (const [id, p0] of Object.entries(drag.start)) f.positions[id] = { ...p0, ...moved(p0) };
       for (const [id, p0] of Object.entries(drag.startP)) f.propPos[id] = { ...moved(p0), rot: p0.rot || 0 };
     } else {
       marquee = { x0: drag.sx, y0: drag.sy, x1: sx, y1: sy };
@@ -2240,7 +2395,7 @@
         for (const d of project.dancers) {
           const w = fr.pos[d.id] || { x: 0, y: 0 };
           // 3D에서는 발끝부터 머리까지 어디든 네모에 걸리면 고름
-          if (P ? [0, 0.4, 0.85, 1.3, 1.7].some((z) => inBox(P(w.x, w.y, z))) : inBox(toScreen(w))) S.sel.add(d.id);
+          if (P ? [0, 0.4, 0.85, 1.3, 1.7].some((z) => inBox(P(w.x, w.y, (w.e || 0) + z * (w.s || 1)))) : inBox(toScreen(w))) S.sel.add(d.id);
         }
         for (const o of project.props) { // 소품은 가운데가 네모에 들어오면 고름
           const w = fr.props[o.id];
@@ -2270,6 +2425,8 @@
     }
     return best;
   }
+  const hitFx = (x, y) => (project.stage.lit && Math.abs(y - TL.cy) <= 9 ? project.fx.find((c) => Math.abs(tx(c.time) - x) <= 9) : null);
+  const hitLine = (x, y) => (y >= TL.top - 17 && y < TL.top - 1 ? project.lines.find((c) => c.time !== null && x >= tx(c.time) && x <= tx(c.time + c.dur)) : null);
   function hitBlock(x, y) {
     const h = tlCv.clientHeight;
     if (y < TL.top - 4 || y > h - TL.rulerH) return null;
@@ -2303,6 +2460,10 @@
       tdrag = null;
       return;
     }
+    const fxHit = hitFx(x, y);
+    if (fxHit) { seek(fxHit.time, true); openTab('lights'); scrollToItem('#fxList', fxHit.id); tdrag = null; return; }
+    const ln = hitLine(x, y);
+    if (ln) { S.selLine = ln.id; seek(ln.time, true); openTab('lines'); renderLines(); scrollToItem('#lineList', ln.id); tdrag = null; return; }
     const hit = S.playing ? null : hitBlock(x, y);
     if (hit) {
       const f = fs()[hit.i];
@@ -2402,6 +2563,7 @@
     return c;
   }
   function applyTool(tool) {
+    if (tool === 'pose') { openSide('dancers'); return; }
     const fi = editIdx();
     if (fi < 0) { toast(S.playing ? '재생을 멈추고 쓰세요' : '대형 블록 위에서만 쓸 수 있습니다'); return; }
     // 고른 댄서와 소품을 한데 모아 다룸(아무것도 안 골랐으면 댄서 모두)
@@ -2446,7 +2608,7 @@
       }
       case 'flipH': {
         const cx = all ? 0 : c.x;
-        for (const d of ds) { set(d, { x: 2 * cx - pos[d.id].x, y: pos[d.id].y }); turn(d, (a) => -a); }
+        for (const d of ds) { set(d, { x: 2 * cx - pos[d.id].x, y: pos[d.id].y }); turn(d, (a) => -a); if (!isProp(d) && pos[d.id].dir) pos[d.id].dir = normDir(-pos[d.id].dir); }
         break;
       }
       case 'flipV': {
@@ -2526,6 +2688,286 @@
     S.sel.add(d.id);
     commit();
   }
+  /* ---------- 가사와 대사 ---------- */
+  const linesAt = (t) => project.lines.filter((c) => c.time !== null && t >= c.time - 1e-6 && t < c.time + c.dur && c.text.trim());
+  const voicesAt = (t) => new Set(linesAt(t).flatMap((c) => c.who));
+  function whoText(c) {
+    const names = project.dancers.filter((d) => c.who.includes(d.id)).map((d) => d.name);
+    return names.length > 1 && names.length === project.dancers.length ? '전원' : names.join(', ');
+  }
+  function lineLabel(c) {
+    const who = whoText(c), text = c.text.trim().replace(/\s*\n\s*/g, ' ');
+    return `${c.kind === 'talk' ? '' : '♪ '}${who ? who + ': ' : ''}${c.kind === 'talk' ? `“${text}”` : text}`;
+  }
+  /** 시간이 정해진 것부터 시간 순서로, 아직 없는 것은 적은 순서대로 뒤에 */
+  const sortLines = () => project.lines.sort((a, b) => (a.time === null ? 1e9 : a.time) - (b.time === null ? 1e9 : b.time));
+  function renderLines() {
+    const next = project.lines.find((c) => c.time === null);
+    $('#btnLineTap').disabled = !next;
+    $('#lineNext').textContent = next ? `다음 줄: ${next.text || '(빈 줄)'}` : '시간을 정할 줄이 없습니다.';
+    const ul = $('#lineList');
+    ul.innerHTML = '';
+    for (const c of project.lines) {
+      const li = document.createElement('li');
+      li.dataset.id = c.id;
+      li.className = S.selLine === c.id ? 'sel' : '';
+      li.innerHTML = `
+        <div class="head">
+          <button class="go" ${c.time === null ? 'disabled' : 'title="이 시간으로 가기"'}>${c.time === null ? '시간 없음' : `▶ ${fmtTime(c.time)}`}</button>
+          <select aria-label="종류"><option value="song"${c.kind === 'song' ? ' selected' : ''}>가사</option><option value="talk"${c.kind === 'talk' ? ' selected' : ''}>대사</option></select>
+          <button class="del-btn" title="삭제" aria-label="이 줄 삭제">✕</button>
+        </div>
+        <textarea rows="2" maxlength="300" placeholder="가사나 대사">${esc(c.text)}</textarea>
+        <div class="who">${project.dancers.map((d) => `<button data-id="${esc(d.id)}" class="${c.who.includes(d.id) ? 'on' : ''}" aria-pressed="${c.who.includes(d.id)}"><i style="background:${esc(d.color)}"></i>${esc(d.name)}</button>`).join('')}${project.dancers.length > 1 ? '<button data-all="1">전원</button>' : ''}</div>
+        <div class="meta"><input type="number" step="0.1" min="0" value="${c.time === null ? '' : round1(c.time)}" aria-label="시작(초)">초 · 길이 <input type="number" step="0.1" min="0.3" max="60" value="${round1(c.dur)}" aria-label="길이(초)">초 <button class="btn now" title="지금 재생 위치를 시작 시간으로">지금</button></div>`;
+      const ta = li.querySelector('textarea');
+      const [tIn, dIn] = li.querySelectorAll('.meta input');
+      const setTime = (v) => { c.time = v === null ? null : Math.max(0, round1(v)); S.selLine = c.id; sortLines(); commit(); scrollToItem('#lineList', c.id); };
+      li.querySelector('.go').addEventListener('click', () => { S.selLine = c.id; seek(c.time); renderLines(); scrollToItem('#lineList', c.id); });
+      li.querySelector('select').addEventListener('change', (e) => { c.kind = e.target.value; commit(); });
+      li.querySelector('.del-btn').addEventListener('click', () => { project.lines = project.lines.filter((x) => x.id !== c.id); commit(); });
+      ta.addEventListener('input', () => { c.text = ta.value; drawStage(); drawTimeline(); });
+      ta.addEventListener('change', () => { c.text = ta.value; commit(); });
+      tIn.addEventListener('change', () => setTime(tIn.value === '' ? null : Number(tIn.value) || 0));
+      dIn.addEventListener('change', () => { c.dur = clamp(Number(dIn.value) || 3, 0.3, 60); commit(); });
+      li.querySelector('.now').addEventListener('click', () => setTime(S.time));
+      li.querySelector('.who').addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        const all = project.dancers.map((d) => d.id);
+        if (b.dataset.all) c.who = c.who.length === all.length ? [] : all;
+        else c.who = c.who.includes(b.dataset.id) ? c.who.filter((id) => id !== b.dataset.id) : [...c.who, b.dataset.id];
+        commit();
+      });
+      ul.appendChild(li);
+    }
+  }
+  let lastTap = null;
+  function bindLines() {
+    $('#btnLineAdd').addEventListener('click', () => {
+      const kind = $('#lineKind').value, who = project.dancers.filter((d) => S.sel.has(d.id)).map((d) => d.id);
+      const rows = $('#lineText').value.split('\n').map((s) => s.trim()).filter(Boolean);
+      if (!rows.length) { toast('가사나 대사를 먼저 적어 주세요'); return; }
+      const made = rows.map((text) => ({ id: uid(), kind, text: text.slice(0, 300), who: [...who], time: rows.length === 1 ? round1(S.time) : null, dur: 3 }));
+      project.lines.push(...made);
+      sortLines();
+      S.selLine = made[0].id;
+      $('#lineText').value = '';
+      commit();
+      scrollToItem('#lineList', made[0].id);
+      toast(rows.length === 1 ? `${fmtTime(S.time)}에 넣었습니다` : `${rows.length}줄을 넣었습니다. 음악을 틀고 "다음 줄 시작"을 눌러 시간을 맞추세요`);
+    });
+    $('#btnLinePlay').addEventListener('click', () => $('#btnPlay').click());
+    $('#btnLineTap').addEventListener('click', () => {
+      const c = project.lines.find((x) => x.time === null);
+      if (!c) return;
+      const now = round1(S.time);
+      const prev = project.lines.find((x) => x.id === lastTap);
+      if (prev && prev.time !== null && now > prev.time) prev.dur = clamp(round1(now - prev.time), 0.3, 8); // 다음 줄이 나올 때까지 띄움
+      c.time = now;
+      lastTap = S.selLine = c.id;
+      sortLines();
+      commit();
+      scrollToItem('#lineList', c.id);
+    });
+  }
+
+  /* ---------- 큐시트 ---------- */
+  const sec = (v) => `${round1(v)}초`;
+  function colorName(hex) {
+    const [r, g, b] = rgbOf(hex).map((c) => c / 255);
+    const hi = Math.max(r, g, b), lo = Math.min(r, g, b), d = hi - lo;
+    if (hi < 0.15) return '검정';
+    if (d < 0.18) return hi > 0.7 ? '흰색' : '회색';
+    const h = ((hi === r ? (g - b) / d : hi === g ? 2 + (b - r) / d : 4 + (r - g) / d) * 60 + 360) % 360;
+    return [[15, '빨강'], [45, '주황'], [70, '노랑'], [165, '초록'], [200, '하늘색'], [255, '파랑'], [290, '보라'], [345, '분홍'], [361, '빨강']].find(([m]) => h < m)[1];
+  }
+  function washText(fi) {
+    const ws = washOf(fi);
+    if (ws.level < 0.005) return '암전';
+    const m = MOODS.find((x) => x[1] === ws.color && Math.abs(x[2] - ws.level) < 0.005);
+    return m ? `${m[0]} (${colorName(ws.color)} ${pct(ws.level)})` : `${colorName(ws.color)} ${pct(ws.level)}`;
+  }
+  function pinText(fi) {
+    if (outdoor() || !project.lights.length) return '';
+    const on = project.lights.map((o) => [o, lightOf(fi, o.id)]).filter(([, l]) => l.level > 0.005);
+    return on.length ? on.map(([o, l]) => {
+      const d = project.dancers.find((x) => x.id === l.follow);
+      return `${o.name}: ${colorName(l.color)} ${pct(l.level)}${d ? `, ${d.name} 따라감` : ''}`;
+    }).join('\n') : '모두 끔';
+  }
+  /** 앞 대형과 달라진 방향·자세만 */
+  function poseText(fi) {
+    const groups = new Map();
+    for (const d of project.dancers) {
+      const p = poseAt(fi, d.id), q = fi ? poseAt(fi - 1, d.id) : { dir: 0, e: 0 };
+      const out = [];
+      if (p.dir !== q.dir) out.push(`${DIR_NAMES[Math.round(p.dir / 45) % 8]} 보기`);
+      if ((p.pose || 'stand') !== (q.pose || 'stand')) out.push(POSES[p.pose || 'stand'].name);
+      if (p.on !== (q.on || null)) out.push(p.on ? `${project.props.find((o) => o.id === p.on).name} 위로` : '받침에서 내려옴');
+      if (out.length) { const k = out.join(', '); groups.set(k, [...(groups.get(k) || []), d.name]); }
+    }
+    return [...groups].map(([k, names]) => `${names.length > 1 && names.length === project.dancers.length ? '전원' : names.join(', ')}: ${k}`).join('\n');
+  }
+  /** 조명이 바뀌는 순간들 */
+  function lightCues() {
+    if (!project.stage.lit) return [];
+    const out = [];
+    let before = '';
+    fs().forEach((f, i) => {
+      const wash = washText(i), pins = pinText(i), now = wash + pins + JSON.stringify(washOf(i));
+      if (now === before) return;
+      before = now;
+      const lead = i ? fEnd(fs()[i - 1]) : 0, how = f.lightIn || 'soft', gap = f.start - lead;
+      const soft = i && how === 'soft' && gap > 0.05;
+      out.push({ t: i && how === 'cut' ? f.start : lead, how: !i ? '처음 상태' : soft ? `${sec(gap)} 동안 서서히` : '바로', wash, pins, form: f.name });
+    });
+    for (const c of project.fx) {
+      const i = Math.max(0, fs().findIndex((f) => c.time < fEnd(f)));
+      out.push({ t: c.time, how: `${FX[c.type].name} ${sec(c.dur)}`, wash: '', pins: '', form: fs()[i].name, fx: true });
+    }
+    return out.sort((a, b) => a.t - b.t);
+  }
+  function cueSheet(kind) {
+    if (kind === 'light') {
+      return {
+        title: '조명 큐시트', empty: '조명 탭에서 조명을 켜면 만들어집니다.',
+        cols: ['번호', '시간', '바뀌는 방식', '전체 조명', '핀 조명', '대형'],
+        rows: lightCues().map((c, i) => [i + 1, fmtTime(c.t), c.how, c.wash, c.pins, c.form]),
+      };
+    }
+    if (kind === 'line') {
+      return {
+        title: '가사·대사표', empty: '가사 탭에서 가사나 대사를 넣으면 만들어집니다.',
+        cols: ['번호', '시간', '구분', '누가', '내용'],
+        rows: project.lines.map((c, i) => [i + 1, c.time === null ? '' : fmtTime(c.time), c.kind === 'talk' ? '대사' : '가사', whoText(c), c.text.trim()]),
+      };
+    }
+    const at = new Map();
+    const put = (t, col, text) => {
+      if (!text) return;
+      const k = Math.round(t * 10);
+      if (!at.has(k)) at.set(k, { t, cells: [[], [], [], [], []] });
+      at.get(k).cells[col].push(text);
+    };
+    let pic = '';
+    fs().forEach((f, i) => {
+      const lead = i ? fEnd(fs()[i - 1]) : 0;
+      put(lead, 0, i ? `${f.name}(으)로 이동\n${fmtTime(f.start)} 도착` : f.name);
+      put(lead, 0, poseText(i));
+      if ((f.screen || '') !== pic) {
+        const m = project.images.find((x) => x.id === f.screen);
+        put(lead, 2, m ? m.name.replace(/\.[^.]+$/, '') : '끔');
+        pic = f.screen || '';
+      }
+      put(lead, 4, f.note.trim());
+    });
+    for (const c of lightCues()) put(c.t, 1, c.fx ? c.how : [c.how === '처음 상태' ? c.wash : `${c.wash} · ${c.how}`, c.pins].filter(Boolean).join('\n'));
+    for (const c of project.lines) if (c.time !== null) put(c.time, 3, `${whoText(c) ? whoText(c) + ': ' : ''}${c.kind === 'talk' ? `“${c.text.trim()}”` : c.text.trim()}`);
+    for (const c of project.comments) put(c.time, 4, c.text.trim());
+    const list = [...at.values()].sort((a, b) => a.t - b.t);
+    const names = ['대형·동선', '조명', '스크린', '가사·대사', '메모'];
+    const use = names.map((_, n) => n === 0 || list.some((r) => r.cells[n].length)); // 안 쓰는 칸은 뺌
+    return {
+      title: '전체 큐시트', empty: '',
+      cols: ['번호', '시간', ...names.filter((_, n) => use[n])],
+      rows: list.map((r, i) => [i + 1, fmtTime(r.t), ...r.cells.filter((_, n) => use[n]).map((c) => c.join('\n'))]),
+    };
+  }
+  let cueKind = 'all';
+  const cueHtml = (q) => (q.rows.length
+    ? `<table><thead><tr>${q.cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${q.rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+    : `<p class="hint">${q.empty}</p>`);
+  function renderCue() {
+    const q = cueSheet(cueKind);
+    $('#cueBody').innerHTML = cueHtml(q);
+    $('#cueBody').scrollTop = 0;
+    for (const b of document.querySelectorAll('#cueKinds button')) b.classList.toggle('on', b.dataset.cue === cueKind);
+    for (const id of ['#btnCuePrint', '#btnCueCsv', '#btnCueCopy']) $(id).disabled = !q.rows.length;
+  }
+  function bindCue() {
+    $('#btnCue').addEventListener('click', () => { renderCue(); $('#cueDialog').showModal(); });
+    $('#btnCueClose').addEventListener('click', () => $('#cueDialog').close());
+    $('#cueKinds').addEventListener('click', (e) => { if (e.target.dataset.cue) { cueKind = e.target.dataset.cue; renderCue(); } });
+    $('#btnCuePrint').addEventListener('click', () => {
+      const q = cueSheet(cueKind);
+      $('#printArea').innerHTML = `<h1>${esc(project.name)} · ${q.title}</h1>${cueHtml(q)}`;
+      window.print();
+    });
+    $('#btnCueCsv').addEventListener('click', () => {
+      const q = cueSheet(cueKind);
+      const cell = (v) => `"${String(v).replace(/"/g, '""')}"`;
+      const a = document.createElement('a');
+      // 맨 앞의 표시(BOM)가 있어야 엑셀에서 한글이 깨지지 않음
+      a.href = URL.createObjectURL(new Blob(['\ufeff' + [q.cols, ...q.rows].map((r) => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
+      a.download = `${`${project.name || '작품'} ${q.title}`.replace(/[\\/:*?"<>|]/g, '_')}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      toast('엑셀에서 열 수 있는 파일로 저장했습니다');
+    });
+    $('#btnCueCopy').addEventListener('click', async () => {
+      const q = cueSheet(cueKind);
+      const cell = (v) => (/[\t\n"]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+      try {
+        await navigator.clipboard.writeText([q.cols, ...q.rows].map((r) => r.map(cell).join('\t')).join('\n'));
+        $('#btnCueCopy').textContent = '복사했습니다';
+      } catch (err) { $('#btnCueCopy').textContent = '복사하지 못했습니다'; }
+      setTimeout(() => { $('#btnCueCopy').textContent = '표 복사'; }, 1800);
+    });
+  }
+
+  /* ---------- 보는 방향과 자세 ---------- */
+  let poseKey = '';
+  function renderPose() {
+    const fi = editIdx();
+    const who = project.dancers.filter((d) => S.sel.has(d.id));
+    const list = who.length ? who : project.dancers;
+    const ps = fi < 0 ? [] : list.map((d) => posOf(fi, d.id));
+    const same = (get) => (ps.length && ps.every((p) => get(p) === get(ps[0])) ? get(ps[0]) : null);
+    const dir = same((p) => p.dir || 0), pose = same((p) => p.pose || 'stand');
+    const label = !list.length ? '' : fi < 0 ? '이동 구간에서는 바꿀 수 없습니다'
+      : `${fs()[fi].name} · ${who.length ? (who.length > 3 ? `${who.length}명` : who.map((d) => d.name).join(', ')) : '전원'}`;
+    const key = JSON.stringify([label, dir, pose]);
+    if (key === poseKey) return;
+    poseKey = key;
+    $('#poseBox').hidden = !list.length;
+    $('#poseWho').textContent = label;
+    for (const b of document.querySelectorAll('#poseBox button')) {
+      b.disabled = fi < 0;
+      const on = b.dataset.dir !== undefined ? Number(b.dataset.dir) === dir : b.dataset.pose !== undefined && b.dataset.pose === pose;
+      b.classList.toggle('on', on);
+    }
+  }
+  function changePose(fn) {
+    const fi = editIdx();
+    if (fi < 0) return;
+    const pos = editPositions(fi);
+    const who = project.dancers.filter((d) => S.sel.has(d.id));
+    const list = who.length ? who : project.dancers;
+    for (const d of list) pos[d.id] = { ...pos[d.id], ...fn(pos[d.id], list.map((x) => pos[x.id])) };
+    commit();
+  }
+  function bindPose() {
+    $('#poseBox').addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b || b.disabled) return;
+      if (b.dataset.dir !== undefined) changePose(() => ({ dir: Number(b.dataset.dir) }));
+      else if (b.dataset.pose) changePose(() => ({ pose: b.dataset.pose }));
+      else if (b.dataset.turn) changePose((p) => ({ dir: normDir((p.dir || 0) + Number(b.dataset.turn)) }));
+      else if (b.dataset.meet) {
+        changePose((p, all) => {
+          const cx = all.reduce((s, q) => s + q.x, 0) / all.length, cy = all.reduce((s, q) => s + q.y, 0) / all.length;
+          return Math.hypot(cx - p.x, cy - p.y) < 0.05 ? {} : { dir: normDir((Math.atan2(cx - p.x, p.y - cy) * 180) / Math.PI) };
+        });
+      }
+    });
+  }
+  function openSide(tab) {
+    openTab(tab);
+    if ($('#side').classList.contains('collapsed')) { $('#side').classList.remove('collapsed'); syncScrim(); drawAll(); }
+  }
+
   function renderDancerList() {
     const ul = $('#dancerList');
     ul.innerHTML = '';
@@ -2583,14 +3025,19 @@
       shape: $('#newPropShape').value === 'circle' ? 'circle' : 'rect',
       w: clamp(Number($('#newPropW').value) || 1, 0.2, 10),
       h: clamp(Number($('#newPropH').value) || 0.6, 0.2, 10),
+      z: $('#newPropShape').value === 'circle' ? 0.5 : 0.45,
+      step: false,
     };
+    placeProp(o);
+    $('#newPropName').value = '';
+  }
+  function placeProp(o) {
     project.props.push(o);
     const st = project.stage;
     for (const f of fs()) {
       if (!f.propPos) f.propPos = {};
       f.propPos[o.id] = { x: 0, y: snapV(st.depth / 2 - Math.max(0.6, o.h / 2 + 0.2)), rot: 0 };
     }
-    $('#newPropName').value = '';
     clearSel();
     S.selP.add(o.id);
     commit();
@@ -2618,17 +3065,23 @@
           <input type="number" step="0.1" min="0.2" max="10" value="${o.w}" title="가로(m)"> ×
           <input type="number" step="0.1" min="0.2" max="10" value="${o.h}" title="세로(m)"> m
         </div>
+        <div class="dims" style="margin-top:6px">높이
+          <input type="number" step="0.1" min="0.05" max="3" value="${o.z}" title="높이(m)"> m
+          <label class="check"><input type="checkbox"${o.step ? ' checked' : ''}> 올라설 수 있음</label>
+        </div>
         <div class="dims" style="margin-top:6px">회전
           <input type="number" step="15" value="${rot}" title="지금 대형에서의 회전(도)" ${fi < 0 ? 'disabled' : ''}>°
           <span>(지금 대형만)</span>
         </div>`;
       const [color, name, del] = li.querySelectorAll('.head > *');
-      const [shape, wIn, hIn, rotIn] = li.querySelectorAll('.dims select, .dims input');
+      const [shape, wIn, hIn, zIn, stepIn, rotIn] = li.querySelectorAll('.dims select, .dims input');
       color.addEventListener('change', () => { o.color = color.value; commit(); });
       name.addEventListener('change', () => { o.name = name.value.trim() || o.name; commit(); });
       shape.addEventListener('change', () => { o.shape = shape.value; commit(); });
       wIn.addEventListener('change', () => { o.w = clamp(Number(wIn.value) || o.w, 0.2, 10); commit(); });
       hIn.addEventListener('change', () => { o.h = clamp(Number(hIn.value) || o.h, 0.2, 10); commit(); });
+      zIn.addEventListener('change', () => { o.z = clamp(Number(zIn.value) || o.z, 0.05, 3); commit(); });
+      stepIn.addEventListener('change', () => { o.step = stepIn.checked; commit(); });
       rotIn.addEventListener('change', () => {
         const i = editIdx();
         if (i < 0) return;
@@ -2726,6 +3179,9 @@
     const name = fi >= 0 ? fs()[fi].name : '';
     $('#lWhere').textContent = fi >= 0 ? `지금 고치는 대형: ${name}` : '이동 구간입니다. 타임라인에서 대형 블록을 눌러 고르세요.';
     $('#lightFields').querySelectorAll('.need-f').forEach((el) => { el.disabled = fi < 0; });
+    renderFx();
+    $('#lHow').value = fi >= 0 ? fs()[fi].lightIn || 'soft' : 'soft';
+    $('#lHowBox').hidden = fi === 0;
     const ws = washOf(Math.max(0, fi));
     $('#lWashColor').value = ws.color;
     $('#lWashLevel').value = Math.round(ws.level * 100);
@@ -2803,7 +3259,38 @@
     commit();
     toast(who.length ? `${who.length}명에게 따라가는 핀 조명을 달았습니다` : '핀 조명을 넣었습니다. 무대에서 마름모를 끌어 옮기세요');
   }
+  const scrollToItem = (list, id) => {
+    const li = document.querySelector(`${list} li[data-id="${id}"]`);
+    if (li) li.scrollIntoView({ block: 'nearest' });
+  };
+  function renderFx() {
+    const ul = $('#fxList');
+    ul.innerHTML = '';
+    for (const c of project.fx) {
+      const li = document.createElement('li');
+      li.dataset.id = c.id;
+      li.innerHTML = `<div class="head"><button class="go" title="이 시간으로 가기">▶ ${fmtTime(c.time)}</button><b>${FX[c.type].name}</b><button class="del-btn" title="삭제" aria-label="${FX[c.type].name} 삭제">✕</button></div>
+        <div class="meta">시작 <input type="number" step="0.1" min="0" value="${round1(c.time)}">초 · 길이 <input type="number" step="0.1" min="0.1" max="60" value="${c.dur}">초</div>`;
+      const [tIn, dIn] = li.querySelectorAll('input');
+      li.querySelector('.go').addEventListener('click', () => seek(c.time));
+      li.querySelector('.del-btn').addEventListener('click', () => { project.fx = project.fx.filter((x) => x.id !== c.id); commit(); });
+      tIn.addEventListener('change', () => { c.time = Math.max(0, round1(Number(tIn.value) || 0)); project.fx.sort((a, b) => a.time - b.time); commit(); });
+      dIn.addEventListener('change', () => { c.dur = clamp(Number(dIn.value) || FX[c.type].dur, 0.1, 60); commit(); });
+      ul.appendChild(li);
+    }
+  }
   function bindLights() {
+    $('#lHow').addEventListener('change', (e) => { const i = editIdx(); if (i >= 0) { fs()[i].lightIn = e.target.value; commit(); } });
+    $('#fxAdd').addEventListener('click', (e) => {
+      const type = e.target.dataset.fx;
+      if (!type) return;
+      const c = { id: uid(), type, time: round1(S.time), dur: FX[type].dur };
+      project.fx.push(c);
+      project.fx.sort((a, b) => a.time - b.time);
+      commit();
+      scrollToItem('#fxList', c.id);
+      toast(`${fmtTime(c.time)}에 ${FX[type].name} 효과를 넣었습니다`);
+    });
     const box = $('#lMoods');
     for (const [name, color, level] of MOODS) {
       const b = document.createElement('button');
@@ -3312,6 +3799,9 @@
     // 코멘트
     const active = project.comments.filter((c) => t >= c.time - 1e-6 && t <= c.time + c.dur && c.text.trim());
     const notes = active.map((c) => c.text.trim());
+    const lineFrom = notes.length;
+    if (opt.lines) notes.push(...linesAt(t).map(lineLabel));
+    const lineTo = notes.length;
     if (opt.notes && fr.mode === 'f' && (list[fr.i].note || '').trim()) notes.push(list[fr.i].note.trim());
     vctx.font = `600 ${Math.round(u * 3)}px system-ui, sans-serif`;
     vctx.textAlign = 'center';
@@ -3321,9 +3811,10 @@
       const tw = Math.min(VW * 0.86, vctx.measureText(text).width + u * 5);
       const bh = u * 5.4;
       roundRect(vctx, VW / 2 - tw / 2, cy - bh / 2, tw, bh, bh / 2);
-      vctx.fillStyle = i < active.length ? 'rgba(167, 139, 250, .95)' : 'rgba(32, 37, 45, .95)';
+      const isLine = i >= lineFrom && i < lineTo;
+      vctx.fillStyle = isLine ? 'rgba(253, 224, 71, .95)' : i < lineFrom ? 'rgba(167, 139, 250, .95)' : 'rgba(32, 37, 45, .95)';
       vctx.fill();
-      vctx.fillStyle = i < active.length ? '#160b2e' : '#e7ebf0';
+      vctx.fillStyle = isLine ? '#1c1917' : i < lineFrom ? '#160b2e' : '#e7ebf0';
       vctx.fillText(text, VW / 2, cy, VW * 0.84);
       cy -= bh + u * 1.2;
     }
@@ -3358,7 +3849,7 @@
     const size = VIDEO_SIZES[$('#vSize').value] || VIDEO_SIZES.land720;
     const withMusic = $('#vMusic').checked && !!S.music;
     const opt = {
-      paths: $('#vPaths').checked, notes: $('#vNotes').checked, end: tlEnd(),
+      paths: $('#vPaths').checked, notes: $('#vNotes').checked, lines: $('#vLines').checked, end: tlEnd(),
       ghost: $('#vGhost').checked ? S.ghost : 'off', view3d: $('#vView3d').checked, cam: { ...S.cam },
     };
     const mime = pickMime();
@@ -3567,6 +4058,7 @@
     renderPropList();
     renderLights();
     renderCommentList();
+    renderLines();
     renderStageForm();
     updateUndo();
     overlayKey = '';
@@ -3626,6 +4118,10 @@
     $('#newDancerColor').addEventListener('input', markSwatch);
 
     $('#btnAddProp').addEventListener('click', addProp);
+    $('#btnAddRiser').addEventListener('click', () => {
+      placeProp({ id: uid(), name: `단상${project.props.filter((o) => o.step).length + 1}`, color: '#94a3b8', shape: 'rect', w: 3, h: 1.2, z: 0.4, step: true });
+      toast('단상을 넣었습니다. 댄서를 단상 위로 끌면 올라섭니다');
+    });
     $('#newPropName').addEventListener('keydown', (e) => { if (e.key === 'Enter') addProp(); });
     $('#btnAddComment').addEventListener('click', addComment);
     $('#btnQuickComment').addEventListener('click', () => { if (S.playing) pause(); addComment(); });
@@ -3718,6 +4214,9 @@
     $('#videoDialog').addEventListener('cancel', (e) => { if (VS.rec) { e.preventDefault(); } });
 
     bindInspector();
+    bindPose();
+    bindLines();
+    bindCue();
     bindLights();
     bindScreens();
     bindStageForm();
@@ -3742,7 +4241,7 @@
         const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
         const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
         const pos = editPositions(fi);
-        for (const id of S.sel) pos[id] = clampPos({ x: pos[id].x + dx, y: pos[id].y + dy });
+        for (const id of S.sel) pos[id] = { ...pos[id], ...clampPos({ x: pos[id].x + dx, y: pos[id].y + dy }) };
         const pp = editPropPositions(fi);
         for (const id of S.selP) pp[id] = { ...clampPos({ x: pp[id].x + dx, y: pp[id].y + dy }), rot: pp[id].rot || 0 };
         commit();
