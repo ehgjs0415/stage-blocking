@@ -33,6 +33,10 @@
     level: unit(l.level, LIGHT0.level), color: hexOr(l.color, LIGHT0.color), follow: String(l.follow || ''),
   });
 
+  /** 큐시트에서 직접 고친 칸(없는 칸은 작품에서 저절로 채움) */
+  const CUE_COLS = [['time', '시간 (예상)'], ['scene', '장면/넘버'], ['what', '주요 내용'], ['who', '출연자'], ['light', '조명'], ['sound', '음향/음악'], ['prop', '특수효과/소품'], ['etc', '비고']];
+  const cleanCue = (c) => Object.fromEntries(CUE_COLS.map(([k]) => k).filter((k) => c && typeof c[k] === 'string').map((k) => [k, c[k].slice(0, 500)]));
+
   /* ---------- 작품 데이터 ---------- */
   function defaultProject() {
     const dancers = [
@@ -48,6 +52,7 @@
       props: [],
       lights: [],
       images: [],
+      cue: { open: true, close: true, first: {}, last: {} },
       fx: [],
       lines: [],
       comments: [],
@@ -89,6 +94,8 @@
         propPos: typeof f.propPos === 'object' && f.propPos ? f.propPos : {},
         lights: Object.fromEntries(Object.entries(f.lights && typeof f.lights === 'object' ? f.lights : {}).filter(([, l]) => l).map(([id, l]) => [id, cleanLight(l)])),
         lightIn: LIGHT_IN[f.lightIn] ? f.lightIn : 'soft',
+        cue: cleanCue(f.cue),
+        cueJoin: !!f.cueJoin,
         ...(f.wash ? { wash: { color: hexOr(f.wash.color, WASH0.color), level: unit(f.wash.level, WASH0.level) } } : {}),
       }))
       : [];
@@ -116,6 +123,8 @@
     const lights = Array.isArray(p.lights)
       ? p.lights.filter((l) => l && l.id).map((l) => ({ id: String(l.id), name: String(l.name || '핀 조명'), from: LIGHT_FROM[l.from] ? l.from : 'top' }))
       : [];
+    const pc = p.cue && typeof p.cue === 'object' ? p.cue : {};
+    const cue = { open: pc.open !== false, close: pc.close !== false, first: cleanCue(pc.first), last: cleanCue(pc.last) };
     const fx = (Array.isArray(p.fx) ? p.fx : []).filter((c) => c && c.id && FX[c.type]).map((c) => ({
       id: String(c.id), type: c.type, time: Math.max(0, Number(c.time) || 0), dur: clamp(Number(c.dur) || FX[c.type].dur, 0.1, 60),
     }));
@@ -125,7 +134,7 @@
       dur: clamp(Number(c.dur) || 3, 0.3, 60),
       who: (Array.isArray(c.who) ? c.who : []).map(String).filter((id) => dancers.some((d) => d.id === id)),
     }));
-    return { name: String(p.name || '새 작품'), stage, dancers, props, lights, images, fx, lines, comments, formations };
+    return { name: String(p.name || '새 작품'), stage, dancers, props, lights, images, cue, fx, lines, comments, formations };
   }
 
   function loadProject() {
@@ -191,8 +200,16 @@
   function save() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
+      saveTimer = 0;
       try { localStorage.setItem(STORE_KEY, snapshot()); } catch (e) { toast('브라우저 저장 공간이 가득 찼습니다'); }
     }, 250);
+  }
+  /** 저장을 기다리는 사이에 창을 닫아도 남게 함 */
+  function saveNow() {
+    if (!saveTimer) return;
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    try { localStorage.setItem(STORE_KEY, snapshot()); } catch (e) { /* 다음 저장 때 알림 */ }
   }
   function resetHistory() { history = [snapshot()]; hIdx = 0; updateUndo(); }
   function commit() {
@@ -416,8 +433,8 @@
   const SCHOOL_T = { rig: 'school', side: 1.5, shape: 't', width: 16.38, depth: 8.19, extW: 3.64, extL: 11.83, cut: 1.82, high: 1.8, truss: true };
   /** 사진에서 어림잡은 동아리 축제 무대. 바닥 판(91cm) 12×7장, 앞 가운데 8장이 한 장만큼 더 나옴 */
   const FESTIVAL = { rig: 'festival', side: 0, shape: 't', width: 10.92, depth: 6.37, extW: 7.28, extL: 0.91, cut: 0, high: 1, truss: true };
-  /** 정면 사진에서 어림잡은 실내 강당. 스크린(16:9, 너비 6.7m로 봄)을 자로 씀. 돌출은 없고 뒤 모서리만 비스듬함 */
-  const HALL = { rig: 'hall', side: 0, shape: 't', width: 16.5, depth: 6.5, extW: 16.5, extL: 0, cut: 2, high: 0.9, truss: true };
+  /** 정면 사진에서 어림잡은 실내 강당. 스크린(16:9, 너비 6.7m로 봄)을 자로 씀. 돌출은 없고 뒤 모서리만 비스듬함. 깊이는 사용자가 알려 준 값(2026-12-26) */
+  const HALL = { rig: 'hall', side: 0, shape: 't', width: 16.5, depth: 12.5, extW: 16.5, extL: 0, cut: 2, high: 0.9, truss: true };
   /** 지금 무대의 치수. ext: 객석 쪽으로 나온 길이, cut: 뒤쪽 모서리를 비스듬히 자른 길이 */
   function deck() {
     const st = project.stage;
@@ -2828,7 +2845,116 @@
     }
     return out.sort((a, b) => a.t - b.t);
   }
+  /* 동아리에서 쓰던 큐시트 양식: 장면마다 한 줄, 앞뒤로 등장과 퇴장 줄 */
+  const mmss = (t) => fmtTime(Math.floor(t + 1e-6)).slice(0, 5);
+  const hue = (hex) => { const n = colorName(hex); return { 빨강: '빨간색', 노랑: '노란색', 파랑: '파란색', 검정: '검은색' }[n] || (/색$/.test(n) ? n : `${n}색`); };
+  const allNames = () => project.dancers.map((d) => d.name).join(', ');
+  /** 소품 이름 뒤의 번호를 떼고 셈: 의자1, 의자2 → 의자 2개 */
+  function propCount() {
+    const m = new Map();
+    for (const o of project.props) { const n = o.name.replace(/\s*\d+$/, '') || o.name; m.set(n, (m.get(n) || 0) + 1); }
+    return [...m].map(([n, c]) => `${n} ${c}개`).join(', ') || '없음';
+  }
+  /** 대형 fi 의 조명을 앞 대형과 견주어 적음 */
+  function lightWords(fi) {
+    if (!project.stage.lit) return { light: '', etc: '' };
+    const a = fi ? washOf(fi - 1) : null, b = washOf(fi);
+    const name = (w) => (w.level < 0.005 ? '암전' : `${hue(w.color)} 조명${w.level < 0.35 ? ' 약하게' : ''}`);
+    const same = a && a.color === b.color && Math.abs(a.level - b.level) < 0.005;
+    const off = b.level < 0.005;
+    const pins = outdoor() ? [] : project.lights.flatMap((o) => {
+      const was = fi ? lightOf(fi - 1, o.id) : { level: 0 }, now = lightOf(fi, o.id);
+      const on0 = was.level > 0.005, on1 = now.level > 0.005;
+      const d = project.dancers.find((x) => x.id === (on1 ? now : was).follow);
+      const who = d ? `${d.name} 핀 조명` : /조명|핀/.test(o.name) ? o.name : `${o.name} 핀 조명`;
+      if (on1 && (!on0 || (now.follow || '') !== (was.follow || ''))) return [`${who} ON`];
+      return on0 && !on1 ? [`${who} OFF`] : [];
+    });
+    const main = same ? (pins.length && !off ? `${name(b)} 유지` : pins.length ? '' : '유지') : off ? '암전' : `${name(b)}${b.level < 0.35 ? '' : ' ON'}`;
+    const gap = fi ? fs()[fi].start - fEnd(fs()[fi - 1]) : 0;
+    const slow = fi && !same && (fs()[fi].lightIn || 'soft') === 'soft' && gap >= 1 ? ` (${sec(gap)} 동안 천천히)` : '';
+    return { light: [main, ...pins].filter(Boolean).join(', '), etc: a && !same ? `${name(a)} -> ${name(b)}${slow}` : '' };
+  }
+  /** 그 사이에 부르거나 말하는 사람으로 주요 내용을 적음 */
+  function lineWords(t0, t1) {
+    const out = [], names = (ids) => project.dancers.filter((d) => ids.has(d.id)).map((d) => d.name);
+    for (const kind of ['talk', 'song']) {
+      const ls = project.lines.filter((c) => c.kind === kind && c.time !== null && c.time >= t0 - 1e-6 && c.time < t1 - 1e-6);
+      if (!ls.length) continue;
+      const n = names(new Set(ls.flatMap((c) => c.who))), all = n.length > 1 && n.length === project.dancers.length;
+      if (kind === 'talk') out.push(!n.length ? '대사' : n.length === 1 ? `${n[0]} 대사` : `${all && n.length > 2 ? '단체' : n.join(', ')} 대화`);
+      else out.push(!n.length ? '노래' : all && n.length > 2 ? '단체 노래' : n.length === 1 ? `${n[0]} 솔로` : n.length === 2 ? `${n.join('&')} 듀엣` : `${n.join(', ')} 노래`);
+    }
+    return out;
+  }
+  /** 큐시트의 줄들. auto 는 저절로 채운 글, edit 는 직접 고친 칸 */
+  function cueRows() {
+    const list = fs(), rows = [], pc = project.cue;
+    if (pc.open) rows.push({ edit: pc.first, key: 'first', auto: { time: '00:00 ~ 00:00', scene: '등장', what: '배우 입장', who: allNames(), light: '암전', sound: 'MR off', prop: propCount(), etc: '조명 암전' } });
+    let cur = null, pic = '';
+    list.forEach((f, i) => {
+      const t0 = i ? fEnd(list[i - 1]) : 0, t1 = fEnd(f);
+      const L = lightWords(i);
+      const what = [f.note.trim(), ...lineWords(t0, t1)].filter(Boolean);
+      const moved = i && project.dancers.some((d) => { const p = posOf(i - 1, d.id), q = posOf(i, d.id); return Math.hypot(p.x - q.x, p.y - q.y) > 0.05; });
+      const light = [L.light], extra = [];
+      if (project.stage.lit) for (const c of project.fx) if (c.time >= t0 && (c.time < t1 || i === list.length - 1)) light.push(`${mmss(c.time)} ${FX[c.type].name} ${sec(c.dur)}`);
+      if ((f.screen || '') !== pic) {
+        const m = project.images.find((x) => x.id === f.screen);
+        extra.push(m ? `배경: ${m.name.replace(/\.[^.]+$/, '')}` : '배경 끔');
+        pic = f.screen || '';
+      }
+      const notes = project.comments.filter((c) => c.time >= t0 && (c.time < t1 || i === list.length - 1)).map((c) => c.text.trim()).filter(Boolean);
+      if (!cur || !f.cueJoin) {
+        cur = { edit: f.cue || (f.cue = {}), key: f.id, i, t0, name: f.name, what: [], moved: false, light: [], extra: [], etc: [], n: 0 };
+        rows.push(cur);
+      }
+      cur.t1 = t1;
+      cur.n++;
+      cur.what.push(...what);
+      cur.moved = cur.moved || moved;
+      cur.light.push(...light.filter(Boolean));
+      cur.extra.push(...extra);
+      cur.etc.push(L.etc, ...notes);
+    });
+    const main = rows.filter((r) => r.n);
+    main.forEach((r, k) => {
+      const uniq = (a) => [...new Set(a.filter(Boolean))];
+      const changes = uniq(r.light).filter((s) => s !== '유지');
+      const fresh = !pc.open && k === 0;
+      r.auto = {
+        time: `${mmss(r.t0)} ~ ${mmss(r.t1)}`, scene: r.name,
+        what: (r.what.length ? uniq(r.what) : r.moved ? ['동선 이동'] : []).join('\n'),
+        who: allNames(), light: changes.length ? changes.join('\n') : uniq(r.light).join(''),
+        sound: k === 0 ? 'MR ON' : k === main.length - 1 && !pc.close ? 'MR 종료' : 'MR 유지',
+        prop: [fresh ? propCount() : r.extra.length ? '' : '동일', ...r.extra].filter(Boolean).join('\n'),
+        etc: uniq(r.etc).join('\n'),
+      };
+    });
+    if (pc.close) rows.push({ edit: pc.last, key: 'last', auto: { time: '종료', scene: '퇴장', what: '배우 퇴장', who: allNames(), light: '조명 off', sound: 'MR 종료', prop: '동일', etc: '' } });
+    rows.forEach((r, k) => {
+      r.no = `#${pc.open ? k : k + 1}`;
+      r.cells = CUE_COLS.map(([c]) => (typeof r.edit[c] === 'string' ? r.edit[c] : r.auto[c]));
+    });
+    return rows;
+  }
+  /** 빨래 큐시트·기획안처럼 줄글로 적은 것 */
+  function cueText() {
+    return `뮤직애 큐시트 (${project.name})\n\n` + cueRows().map((r) => {
+      const [time, scene, what, who, light, sound, prop, etc] = r.cells;
+      const flat = (s) => s.replace(/\s*\n\s*/g, ', ');
+      return [`${r.no} ${flat(scene)}`, time, '• 주요 내용', ...what.split('\n').filter(Boolean).map((s) => `  - ${s}`), `• 출연자 : ${flat(who)}`,
+        light && `• 조명 : ${flat(light)}`, sound && `• MR : ${flat(sound)}`, prop && `• 소품 : ${flat(prop)}`, etc && `• 비고 : ${flat(etc)}`].filter(Boolean).join('\n');
+    }).join('\n\n');
+  }
   function cueSheet(kind) {
+    if (kind === 'club') {
+      return {
+        title: `< ${project.name} > 뮤지컬 큐시트`, club: true, empty: '',
+        cols: ['No.', ...CUE_COLS.map(([, n]) => n)],
+        rows: cueRows().map((r) => [r.no, ...r.cells]),
+      };
+    }
     if (kind === 'light') {
       return {
         title: '조명 큐시트', empty: '조명 탭에서 조명을 켜면 만들어집니다.',
@@ -2869,29 +2995,81 @@
     const names = ['대형·동선', '조명', '스크린', '가사·대사', '메모'];
     const use = names.map((_, n) => n === 0 || list.some((r) => r.cells[n].length)); // 안 쓰는 칸은 뺌
     return {
-      title: '전체 큐시트', empty: '',
+      title: '시간별 큐시트', empty: '',
       cols: ['번호', '시간', ...names.filter((_, n) => use[n])],
       rows: list.map((r, i) => [i + 1, fmtTime(r.t), ...r.cells.filter((_, n) => use[n]).map((c) => c.join('\n'))]),
     };
   }
-  let cueKind = 'all';
+  let cueKind = 'club';
+  function renderClub() {
+    const rows = cueRows();
+    const head = ['No.', ...CUE_COLS.map(([, n]) => n)].map((c) => `<th>${c}</th>`).join('');
+    $('#cueBody').innerHTML = `<table class="club"><thead><tr>${head}</tr></thead><tbody>${rows.map((r, k) => `<tr data-key="${esc(r.key)}"><td><b>${r.no}</b>${r.n && k && rows[k - 1].n ? '<button data-join="1" title="바로 위 장면과 한 줄로 합칩니다">위와 합치기</button>' : ''}${r.n > 1 ? '<button data-split="1" title="합친 장면을 다시 나눕니다">나누기</button>' : ''}</td>${CUE_COLS.map(([c, n], m) => `<td contenteditable="true" spellcheck="false" data-c="${c}" aria-label="${r.no} ${n}" class="${typeof r.edit[c] === 'string' ? 'mine' : ''}">${esc(r.cells[m])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  }
+  const cueTarget = (key) => (key === 'first' || key === 'last' ? project.cue[key] : (fs().find((f) => f.id === key) || {}).cue);
+  function cueTyped(td) {
+    const key = td.parentNode.dataset.key, c = td.dataset.c, edit = cueTarget(key);
+    const row = cueRows().find((r) => r.key === key);
+    if (!edit || !row) return;
+    const text = td.innerText.replace(/\u00a0/g, ' ').replace(/\n+$/, '').slice(0, 500);
+    if (text === row.auto[c]) delete edit[c]; else edit[c] = text;
+    td.classList.toggle('mine', c in edit);
+    save();
+  }
   const cueHtml = (q) => (q.rows.length
     ? `<table><thead><tr>${q.cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${q.rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
     : `<p class="hint">${q.empty}</p>`);
   function renderCue() {
-    const q = cueSheet(cueKind);
-    $('#cueBody').innerHTML = cueHtml(q);
+    const q = cueSheet(cueKind), club = cueKind === 'club';
+    if (club) renderClub(); else $('#cueBody').innerHTML = cueHtml(q);
+    $('#cueClub').hidden = !club;
+    $('#btnCueText').hidden = !club;
+    $('#cueOpen').checked = project.cue.open;
+    $('#cueClose').checked = project.cue.close;
     $('#cueBody').scrollTop = 0;
     for (const b of document.querySelectorAll('#cueKinds button')) b.classList.toggle('on', b.dataset.cue === cueKind);
     for (const id of ['#btnCuePrint', '#btnCueCsv', '#btnCueCopy']) $(id).disabled = !q.rows.length;
   }
   function bindCue() {
     $('#btnCue').addEventListener('click', () => { renderCue(); $('#cueDialog').showModal(); });
+    $('#cueDialog').addEventListener('close', () => commit());
+    const body = $('#cueBody');
+    body.addEventListener('input', (e) => { const td = e.target.closest('td[data-c]'); if (td) cueTyped(td); });
+    body.addEventListener('focusout', (e) => { if (e.target.closest('td[data-c]')) commit(); });
+    body.addEventListener('paste', (e) => { // 다른 문서에서 붙여넣어도 글자만 들어가게
+      if (!e.target.closest('td[data-c]')) return;
+      e.preventDefault();
+      document.execCommand('insertText', false, (e.clipboardData || window.clipboardData).getData('text/plain'));
+    });
+    body.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      const list = fs(), i = list.findIndex((f) => f.id === b.closest('tr').dataset.key), top = body.scrollTop;
+      if (i < 0) return;
+      if (b.dataset.join) list[i].cueJoin = true;
+      else for (let j = i + 1; j < list.length && list[j].cueJoin; j++) list[j].cueJoin = false;
+      commit();
+      renderCue();
+      body.scrollTop = top;
+    });
+    for (const [id, k] of [['#cueOpen', 'open'], ['#cueClose', 'close']]) $(id).addEventListener('change', (e) => { project.cue[k] = e.target.checked; commit(); renderCue(); });
+    $('#btnCueReset').addEventListener('click', () => {
+      if (!confirm('직접 고친 칸을 모두 지우고, 작품에서 저절로 채운 글로 되돌릴까요?')) return;
+      project.cue.first = {}; project.cue.last = {};
+      for (const f of fs()) f.cue = {};
+      commit();
+      renderCue();
+    });
+    $('#btnCueText').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(cueText()); $('#btnCueText').textContent = '복사했습니다'; } catch (err) { $('#btnCueText').textContent = '복사하지 못했습니다'; }
+      setTimeout(() => { $('#btnCueText').textContent = '글로 복사'; }, 1800);
+    });
     $('#btnCueClose').addEventListener('click', () => $('#cueDialog').close());
     $('#cueKinds').addEventListener('click', (e) => { if (e.target.dataset.cue) { cueKind = e.target.dataset.cue; renderCue(); } });
     $('#btnCuePrint').addEventListener('click', () => {
       const q = cueSheet(cueKind);
-      $('#printArea').innerHTML = `<h1>${esc(project.name)} · ${q.title}</h1>${cueHtml(q)}`;
+      $('#printArea').className = q.club ? 'club' : '';
+      $('#printArea').innerHTML = `<h1>${esc(q.club ? q.title : `${project.name} · ${q.title}`)}</h1>${cueHtml(q)}`;
       window.print();
     });
     $('#btnCueCsv').addEventListener('click', () => {
@@ -2900,7 +3078,7 @@
       const a = document.createElement('a');
       // 맨 앞의 표시(BOM)가 있어야 엑셀에서 한글이 깨지지 않음
       a.href = URL.createObjectURL(new Blob(['\ufeff' + [q.cols, ...q.rows].map((r) => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
-      a.download = `${`${project.name || '작품'} ${q.title}`.replace(/[\\/:*?"<>|]/g, '_')}.csv`;
+      a.download = `${(q.club ? `${project.name || '작품'} 큐시트` : `${project.name || '작품'} ${q.title}`).replace(/[\\/:*?"<>|]/g, '_')}.csv`;
       document.body.appendChild(a);
       a.click();
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
@@ -2910,7 +3088,13 @@
       const q = cueSheet(cueKind);
       const cell = (v) => (/[\t\n"]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
       try {
-        await navigator.clipboard.writeText([q.cols, ...q.rows].map((r) => r.map(cell).join('\t')).join('\n'));
+        const plain = [q.cols, ...q.rows].map((r) => r.map(cell).join('\t')).join('\n');
+        if (window.ClipboardItem && navigator.clipboard.write) { // 한글이나 워드에 붙여넣으면 표로 들어감
+          const box = 'border:1px solid #000;padding:4px;text-align:center;vertical-align:middle;font-size:10pt';
+          const td = (tag, v) => `<${tag} style="${box}${tag === 'th' ? ';background:#bfbfbf;font-weight:normal' : ''}">${esc(v).replace(/\n/g, '<br>')}</${tag}>`;
+          const rich = `<table style="border-collapse:collapse"><tr>${q.cols.map((c) => td('th', c)).join('')}</tr>${q.rows.map((r) => `<tr>${r.map((c) => td('td', c)).join('')}</tr>`).join('')}</table>`;
+          await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([rich], { type: 'text/html' }), 'text/plain': new Blob([plain], { type: 'text/plain' }) })]);
+        } else await navigator.clipboard.writeText(plain);
         $('#btnCueCopy').textContent = '복사했습니다';
       } catch (err) { $('#btnCueCopy').textContent = '복사하지 못했습니다'; }
       setTimeout(() => { $('#btnCueCopy').textContent = '표 복사'; }, 1800);
@@ -4224,6 +4408,7 @@
     window.addEventListener('keydown', (e) => {
       const tag = (e.target.tagName || '').toLowerCase();
       const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
+      if ($('#cueDialog').open) return; // 큐시트 칸에 글을 치는 중
       if (typing && e.key !== 'Escape') return;
       const mod = e.ctrlKey || e.metaKey;
       if (e.key === ' ') { e.preventDefault(); S.playing ? pause() : play(); }
@@ -4281,7 +4466,8 @@
       try { localStorage.setItem(STORE_KEY, snapshot()); } catch (e) { toast('저장하지 못했습니다. 내보내기로 저장한 뒤 새로고침하세요'); return; }
       location.reload();
     });
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); else checkVersion(); });
+    window.addEventListener('pagehide', saveNow);
     checkVersion();
     let stored = false; // 저장된 작품을 제대로 읽었을 때만 안 쓰는 사진을 정리
     try { stored = !!JSON.parse(localStorage.getItem(STORE_KEY)).formations; } catch (e) { /* 무시 */ }

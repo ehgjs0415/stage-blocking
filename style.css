@@ -221,7 +221,11 @@ dialog ul { padding-left: 18px; }
 .who button { display: flex; align-items: center; gap: 5px; min-height: 30px; padding: 2px 9px; font-size: 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--panel); color: var(--muted); cursor: pointer; }
 .who button.on { border-color: #fde047; color: var(--text); background: rgba(253, 224, 71, .14); }
 .who i { width: 9px; height: 9px; border-radius: 50%; }
-#cueDialog { width: min(980px, 94vw); max-width: 94vw; }
+#cueDialog { width: min(1240px, 96vw); max-width: 96vw; }
+.cue-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
+.cue-opts label { display: flex; align-items: center; gap: 5px; color: var(--text); }
+.cue-opts .btn { padding: 3px 9px; font-size: 13px; }
+.cue-kinds { flex-wrap: wrap; }
 .cue-kinds { display: flex; gap: 6px; margin-bottom: 10px; }
 .cue-kinds .on { border-color: var(--accent); color: var(--accent); }
 .cue-body { max-height: 60vh; overflow: auto; margin-bottom: 12px; }
@@ -230,8 +234,16 @@ dialog ul { padding-left: 18px; }
 .cue-body th, .cue-body td { border: 1px solid var(--line); padding: 6px 8px; vertical-align: top; }
 .cue-body td { white-space: pre-line; min-width: 44px; }
 .cue-body td:nth-child(n+3) { min-width: 100px; }
+.cue-body .club th, .cue-body .club td { text-align: center; vertical-align: middle; word-break: keep-all; }
+.cue-body .club td:nth-child(2) { min-width: 118px; }
+.cue-body .club td:first-child { min-width: 62px; white-space: normal; }
+.cue-body .club td:first-child button { display: block; margin: 4px auto 0; padding: 2px 4px; font-size: 11px; color: var(--muted); background: none; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.cue-body .club td[data-c] { cursor: text; }
+.cue-body .club td[data-c]:focus { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--panel-2); }
+.cue-body .club td.mine { color: #fde047; }
 #printArea { display: none; }
 @media print {
+  @page { size: A4 landscape; margin: 10mm; }
   html, body { height: auto; overflow: visible; background: #fff; color: #000; }
   body > *:not(#printArea) { display: none !important; }
   #printArea { display: block; font-size: 10.5pt; }
@@ -239,6 +251,14 @@ dialog ul { padding-left: 18px; }
   #printArea table { border-collapse: collapse; width: 100%; }
   #printArea th, #printArea td { border: 1px solid #999; padding: 4px 6px; text-align: left; vertical-align: top; white-space: pre-line; }
   #printArea th { background: #eee; }
+  #printArea.club { font-family: "Batang", "바탕", "AppleMyungjo", serif; font-size: 9.5pt; }
+  #printArea.club h1 { font-family: "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; font-size: 24pt; font-weight: 400; text-align: center; margin: 0 0 8px; }
+  #printArea.club table { table-layout: fixed; }
+  #printArea.club th, #printArea.club td { text-align: center; vertical-align: middle; border-color: #000; word-break: keep-all; overflow-wrap: break-word; line-height: 1.5; }
+  #printArea.club th { background: #bfbfbf; font-weight: 400; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  #printArea.club th:nth-child(1) { width: 5.2%; }
+  #printArea.club th:nth-child(2) { width: 12.6%; }
+  #printArea.club th:nth-child(4) { width: 14.4%; }
   #printArea tr { break-inside: avoid; }
   #printArea thead { display: table-header-group; }
 }

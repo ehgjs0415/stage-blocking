@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=23">
+<link rel="stylesheet" href="style.css?v=24">
 </head>
 <body>
 <div id="app">
@@ -178,7 +178,7 @@
         </label>
         <button class="btn block" id="btnSchoolT" title="도면 크기 그대로 맞춥니다">학교 야외 무대로 맞추기</button>
         <button class="btn block" id="btnFestival" title="사진으로 어림잡은 크기입니다(약 10.9 × 6.4m)">동아리 축제 무대로 맞추기</button>
-        <button class="btn block" id="btnHall" title="정면 사진으로 어림잡은 크기입니다(약 16.5 × 6.5m)">실내 강당 무대로 맞추기</button>
+        <button class="btn block" id="btnHall" title="실내 강당 크기입니다(너비 약 16.5m, 깊이 12.5m)">실내 강당 무대로 맞추기</button>
         <button class="btn block" id="btnBaseStage" title="가로 10m, 세로 7m 사각형 무대로 돌아가고 철골을 끕니다">기본 무대로 되돌리기</button>
         <label>무대 너비(m)<input id="sWidth" type="number" step="any" min="2" max="40"></label>
         <label>무대 깊이(m)<input id="sDepth" type="number" step="any" min="2" max="40"></label>
@@ -312,10 +312,12 @@
   </dialog>
 
   <dialog id="cueDialog">
-    <div class="cue-kinds" id="cueKinds"><button class="btn" data-cue="all">전체</button><button class="btn" data-cue="light">조명</button><button class="btn" data-cue="line">가사·대사</button></div>
+    <div class="cue-kinds" id="cueKinds"><button class="btn" data-cue="club">큐시트</button><button class="btn" data-cue="light">조명</button><button class="btn" data-cue="line">가사·대사</button><button class="btn" data-cue="all">시간별</button></div>
+    <div class="cue-opts" id="cueClub"><span>칸을 눌러 바로 고칠 수 있습니다.</span><label><input type="checkbox" id="cueOpen"> 등장 줄</label><label><input type="checkbox" id="cueClose"> 퇴장 줄</label><button class="btn" id="btnCueReset">고친 칸 되돌리기</button></div>
     <div class="cue-body" id="cueBody"></div>
     <div class="row end wrap">
       <button class="btn" id="btnCueClose">닫기</button>
+      <button class="btn" id="btnCueText">글로 복사</button>
       <button class="btn" id="btnCueCopy">표 복사</button>
       <button class="btn" id="btnCueCsv">엑셀용 파일</button>
       <button class="btn primary" id="btnCuePrint">인쇄</button>
@@ -335,7 +337,7 @@
       <li><b>조명</b> 탭에서 조명을 켜면 대형마다 전체 조명의 색과 밝기, 핀 조명을 정합니다. 핀 조명은 자리를 고정하거나 댄서를 따라가게 할 수 있고, 3D에서는 빛줄기도 보입니다. 야외 무대에는 핀 조명이 없어 전체 조명만 나옵니다.</li>
       <li>조명 탭에서 대형마다 <b>바뀌는 방식</b>(서서히, 바로)을 고르고, 원하는 시간에 암전·번쩍·깜빡이기를 넣을 수 있습니다.</li>
       <li><b>가사</b> 탭에서 가사와 대사를 넣고 누가 하는지 고릅니다. 여러 줄을 붙여넣은 뒤 음악을 틀고 "다음 줄 시작"을 누르면 시간이 하나씩 맞춰집니다.</li>
-      <li>위쪽 <b>큐시트</b>에서 전체, 조명, 가사·대사 표를 보고 인쇄하거나 엑셀용 파일로 저장합니다. 대형·조명·가사를 고치면 표도 따라 바뀝니다.</li>
+      <li>위쪽 <b>큐시트</b>는 대형 하나를 한 장면으로 보고 표를 저절로 채웁니다. 칸을 눌러 직접 고칠 수 있고, 여러 대형이 한 장면이면 "위와 합치기"를 누르세요. 표 복사를 누른 뒤 한글이나 워드에 붙여넣으면 표로 들어갑니다.</li>
       <li><b>💬 코멘트</b>는 지금 시간에 메모를 붙입니다. 재생하면 정한 시간 동안 무대 아래에 뜹니다. 대형 탭의 메모도 재생 중에 함께 보입니다.</li>
       <li><b>고스트</b>를 켜면 이전·다음 대형의 자리가 흐린 동그라미로 보입니다(점선 = 이전, 채운 것 = 다음). 다음 자리를 보면서 지금 대형을 잡을 때 씁니다. 단축키 G.</li>
       <li>무대 오른쪽 위 <b>3D</b>를 누르면 입체로 봅니다. 댄서나 소품을 끌면 옮겨지고, 빈 곳을 끌면 화면이 돌아갑니다. 휠이나 두 손가락으로 확대하고, 빈 곳을 두 번 누르면 정면으로 돌아옵니다. <b>여러 명</b>을 누르거나 Shift를 누른 채 빈 곳을 끌면 네모로 댄서와 소품을 함께 고릅니다. 단축키 3.</li>
@@ -351,6 +353,6 @@
   </dialog>
 </div>
 <div id="printArea"></div>
-<script src="app.js?v=39"></script>
+<script src="app.js?v=40"></script>
 </body>
 </html>
