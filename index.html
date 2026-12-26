@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=24">
+<link rel="stylesheet" href="style.css?v=25">
 </head>
 <body>
 <div id="app">
@@ -130,7 +130,9 @@
           </label>
           <h4>전체 조명</h4>
           <div class="moods" id="lMoods"></div>
-          <div class="slide"><input type="color" id="lWashColor" class="need-f" title="전체 조명 색"><input type="range" id="lWashLevel" class="need-f" min="0" max="100" aria-label="전체 조명 밝기"><b id="lWashPct"></b></div>
+          <label class="check"><input id="lDuo" type="checkbox" class="need-f"> 왼쪽과 오른쪽 색을 다르게</label>
+          <div class="slide" id="lDuoBox"><span class="two">왼쪽(하수)</span><input type="color" id="lWashColor" class="need-f" title="전체 조명 색(두 색이면 왼쪽)"><button class="btn need-f two" id="btnDuoSwap" title="왼쪽과 오른쪽 색 바꾸기" aria-label="왼쪽과 오른쪽 색 바꾸기">⇄</button><input type="color" id="lWashColor2" class="need-f two" title="오른쪽 조명 색"><span class="two">오른쪽(상수)</span></div>
+          <div class="slide"><span>밝기</span><input type="range" id="lWashLevel" class="need-f" min="0" max="100" aria-label="전체 조명 밝기"><b id="lWashPct"></b></div>
           <p class="hint" id="noPin" hidden></p>
           <div id="pinFields">
           <h4>핀 조명</h4>
@@ -334,7 +336,7 @@
       <li>댄서를 고르고 <b>방향·자세</b>에서 보는 방향과 서기·앉기·엎드리기를 정합니다. 2D에서는 뾰족한 쪽이 보는 방향입니다. 아무도 안 고르면 전원이 바뀝니다.</li>
       <li>소품 탭의 <b>단상 추가</b>로 받침을 놓고 댄서를 그 위로 끌면 올라섭니다. 다른 소품도 "올라설 수 있음"을 켜면 됩니다.</li>
       <li><b>소품</b> 탭에서 의자·책상 같은 물체를 넣습니다. 소품도 대형마다 자리가 따로 있어서, 재생하면 대형 사이에서 함께 움직입니다.</li>
-      <li><b>조명</b> 탭에서 조명을 켜면 대형마다 전체 조명의 색과 밝기, 핀 조명을 정합니다. 핀 조명은 자리를 고정하거나 댄서를 따라가게 할 수 있고, 3D에서는 빛줄기도 보입니다. 야외 무대에는 핀 조명이 없어 전체 조명만 나옵니다.</li>
+      <li><b>조명</b> 탭에서 조명을 켜면 대형마다 전체 조명의 색과 밝기, 핀 조명을 정합니다. 핀 조명은 자리를 고정하거나 댄서를 따라가게 할 수 있고, 3D에서는 빛줄기도 보입니다. 야외 무대에는 핀 조명이 없어 전체 조명만 나옵니다. <b>왼쪽과 오른쪽 색을 다르게</b>를 켜면 하수(객석에서 볼 때 왼쪽)와 상수(오른쪽)에 다른 색이 들어가고 가운데에서 섞입니다.</li>
       <li>조명 탭에서 대형마다 <b>바뀌는 방식</b>(서서히, 바로)을 고르고, 원하는 시간에 암전·번쩍·깜빡이기를 넣을 수 있습니다.</li>
       <li><b>가사</b> 탭에서 가사와 대사를 넣고 누가 하는지 고릅니다. 여러 줄을 붙여넣은 뒤 음악을 틀고 "다음 줄 시작"을 누르면 시간이 하나씩 맞춰집니다.</li>
       <li>위쪽 <b>큐시트</b>는 대형 하나를 한 장면으로 보고 표를 저절로 채웁니다. 칸을 눌러 직접 고칠 수 있고, 여러 대형이 한 장면이면 "위와 합치기"를 누르세요. 표 복사를 누른 뒤 한글이나 워드에 붙여넣으면 표로 들어갑니다.</li>
@@ -353,6 +355,6 @@
   </dialog>
 </div>
 <div id="printArea"></div>
-<script src="app.js?v=40"></script>
+<script src="app.js?v=41"></script>
 </body>
 </html>

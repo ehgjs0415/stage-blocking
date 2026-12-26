@@ -96,7 +96,7 @@
         lightIn: LIGHT_IN[f.lightIn] ? f.lightIn : 'soft',
         cue: cleanCue(f.cue),
         cueJoin: !!f.cueJoin,
-        ...(f.wash ? { wash: { color: hexOr(f.wash.color, WASH0.color), level: unit(f.wash.level, WASH0.level) } } : {}),
+        ...(f.wash ? { wash: { color: hexOr(f.wash.color, WASH0.color), level: unit(f.wash.level, WASH0.level), ...(hexOr(f.wash.color2, '') ? { color2: f.wash.color2 } : {}) } } : {}),
       }))
       : [];
     if (!formations.length) formations = def.formations.map((f) => ({ ...f, positions: {}, propPos: {} }));
@@ -310,7 +310,7 @@
     const w0 = washOf(i), w1 = washOf(j);
     const at = (l) => (l.follow && fr.pos[l.follow]) || l;
     return withFx(fr.t, {
-      wash: { rgb: mixC(w0.color, w1.color), level: mix(w0.level, w1.level) },
+      wash: { rgb: mixC(w0.color, w1.color), rgb2: mixC(w0.color2 || w0.color, w1.color2 || w1.color), level: mix(w0.level, w1.level), duo: !!(w0.color2 || w1.color2) },
       spots: (outdoor() ? [] : project.lights).map((o) => {
         const a = lightOf(i, o.id), b = lightOf(j, o.id), p = at(a), q = at(b);
         return { id: o.id, name: o.name, from: o.from, x: mix(p.x, q.x), y: mix(p.y, q.y), r: mix(a.r, b.r), level: mix(a.level, b.level), rgb: mixC(a.color, b.color), follow: !!(a.follow && fr.pos[a.follow]) };
@@ -331,7 +331,7 @@
     }
     if (L.flash) {
       L.wash.level += (1 - L.wash.level) * L.flash;
-      L.wash.rgb = L.wash.rgb.map((c) => c + (255 - c) * L.flash);
+      for (const c of ['rgb', 'rgb2']) L.wash[c] = L.wash[c].map((v) => v + (255 - v) * L.flash);
     } else if (off) {
       L.wash.level = 0;
       for (const s of L.spots) s.level = 0;
@@ -1062,15 +1062,18 @@
   /* ---------- 조명 그리기 ---------- */
   const rgba = (c, a) => `rgba(${Math.round(c[0])}, ${Math.round(c[1])}, ${Math.round(c[2])}, ${a})`;
   /** 조명을 끈 작품이면 null. edit: 편집 중이면 어두워도 사람이 보이게 함 */
+  const DUO_MIX = 0.3; // 가운데에서 무대 너비의 이만큼씩 양쪽으로 두 색이 섞임
   function lighting(fr, edit) {
     if (!project.stage.lit || fr.mode === 'none') return null;
     const L = lightsAt(fr);
     L.min = edit ? 0.38 : 0.07;
     L.dim = (1 - L.wash.level) * (edit ? 0.55 : 0.88);
+    /** 가로 자리 x 의 전체 조명 색. rgb 는 객석에서 볼 때 왼쪽(하수), rgb2 는 오른쪽(상수), 가운데에서 섞임 */
+    L.at = (x) => (L.wash.duo ? L.wash.rgb.map((v, n) => v + (L.wash.rgb2[n] - v) * clamp(x / (DUO_MIX * 2 * project.stage.width) + 0.5, 0, 1)) : L.wash.rgb);
     /** 자리 (x, y) 에 선 물체의 색 */
     L.tint = (hex, p) => {
       if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return hex;
-      const sum = L.wash.rgb.map((c) => (c / 255) * L.wash.level);
+      const sum = L.at(p.x || 0).map((c) => (c / 255) * L.wash.level);
       for (const s of L.spots) {
         const d = Math.hypot(p.x - s.x, p.y - s.y) / s.r;
         const f = clamp((1.15 - d) / 0.45, 0, 1) * s.level;
@@ -1153,14 +1156,37 @@
     ctx.fillRect(0, 0, w, h);
     if (fs().some((f) => f.screen)) drawScreen(ctx, P, fr); // 스크린은 스스로 빛나서 어두워지지 않음
     ctx.globalCompositeOperation = 'lighter';
-    ctx.fillStyle = rgba(L.wash.rgb, 0.05 * L.wash.level);
+    ctx.fillStyle = rgba(L.at(0), 0.05 * L.wash.level);
+    if (L.wash.duo) { // 바닥이 안 보이는 객석 자리에서도 좌우 색이 드러나게 뒤쪽까지 번짐
+      const W = project.stage.width, p = P(-DUO_MIX * W, 0, 0).x, q = P(DUO_MIX * W, 0, 0).x;
+      const k = clamp((Math.abs(q - p) / w - 0.02) / 0.15, 0, 1), mid = L.at(0); // 옆에서 볼수록 섞인 색으로
+      if (k > 0) {
+        const g = ctx.createLinearGradient(p, 0, q, 0);
+        g.addColorStop(0, rgba(mid.map((v, n) => v + (L.wash.rgb[n] - v) * k), (0.05 + 0.08 * k) * L.wash.level));
+        g.addColorStop(1, rgba(mid.map((v, n) => v + (L.wash.rgb2[n] - v) * k), (0.05 + 0.08 * k) * L.wash.level));
+        ctx.fillStyle = g;
+      }
+    }
     ctx.fillRect(0, 0, w, h);
     ctx.save();
     // 눈이 무대 바닥보다 낮으면 바닥이 안 보임
     if (P.eye.z > 0.03) poly(ctx, edge.map((p) => P(p.x, p.y, 0))); else ctx.beginPath();
     ctx.clip();
-    ctx.fillStyle = rgba(L.wash.rgb, 0.2 * L.wash.level);
-    ctx.fillRect(0, 0, w, h);
+    if (!L.wash.duo) {
+      ctx.fillStyle = rgba(L.wash.rgb, 0.2 * L.wash.level);
+      ctx.fillRect(0, 0, w, h);
+    } else { // 양쪽에서 겹치는 띠를 쌓아 가운데로 갈수록 섞이게
+      const n = 10, W = project.stage.width, xs = edge.map((p) => p.x), ys = edge.map((p) => p.y);
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      for (let i = 0; i < n; i++) {
+        const x = ((i + 0.5) / n - 0.5) * 2 * DUO_MIX * W;
+        for (const [c, a, b] of [[L.wash.rgb, x0, x], [L.wash.rgb2, x, x1]]) {
+          ctx.fillStyle = rgba(c, (0.2 * L.wash.level) / n);
+          poly(ctx, [P(a, y0, 0), P(b, y0, 0), P(b, y1, 0), P(a, y1, 0)]);
+          ctx.fill();
+        }
+      }
+    }
     for (const s of L.spots) {
       if (s.level < 0.01) continue;
       ctx.fillStyle = rgba(s.rgb, 0.042 * s.level);
@@ -1683,7 +1709,14 @@
       ctx.fillStyle = `rgba(4, 6, 9, ${Lt.dim})`;
       ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
       ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = rgba(Lt.wash.rgb, 0.22 * Lt.wash.level + 0.3 * Lt.flash);
+      const glow = 0.22 * Lt.wash.level + 0.3 * Lt.flash;
+      ctx.fillStyle = rgba(Lt.wash.rgb, glow);
+      if (Lt.wash.duo) {
+        const g = ctx.createLinearGradient(toScreen({ x: -DUO_MIX * W, y: 0 }).x, 0, toScreen({ x: DUO_MIX * W, y: 0 }).x, 0);
+        g.addColorStop(0, rgba(Lt.wash.rgb, glow));
+        g.addColorStop(1, rgba(Lt.wash.rgb2, glow));
+        ctx.fillStyle = g;
+      }
       ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
       for (const s of Lt.spots) {
         if (s.level < 0.01) continue;
@@ -1988,7 +2021,9 @@
         ctx.fillStyle = '#0d1014';
         ctx.fillRect(x0 + 5, mid + bandH / 2 - 7, Math.max(0, x1 - x0 - 14), 4);
         ctx.fillStyle = rgba(rgbOf(ws.color), 0.15 + 0.85 * ws.level);
-        ctx.fillRect(x0 + 5, mid + bandH / 2 - 7, Math.max(0, x1 - x0 - 14), 4);
+        const bw = Math.max(0, x1 - x0 - 14);
+        ctx.fillRect(x0 + 5, mid + bandH / 2 - 7, ws.color2 ? bw / 2 : bw, 4);
+        if (ws.color2) { ctx.fillStyle = rgba(rgbOf(ws.color2), 0.15 + 0.85 * ws.level); ctx.fillRect(x0 + 5 + bw / 2, mid + bandH / 2 - 7, bw / 2, 4); }
       }
       // 길이 손잡이
       ctx.fillStyle = on ? '#ccfbf1' : 'rgba(204, 251, 241, .5)';
@@ -2802,7 +2837,8 @@
   function washText(fi) {
     const ws = washOf(fi);
     if (ws.level < 0.005) return '암전';
-    const m = MOODS.find((x) => x[1] === ws.color && Math.abs(x[2] - ws.level) < 0.005);
+    if (ws.color2) return `하수 ${colorName(ws.color)} + 상수 ${colorName(ws.color2)} ${pct(ws.level)}`;
+    const m = MOODS.find((x) => !x[3] && x[1] === ws.color && Math.abs(x[2] - ws.level) < 0.005);
     return m ? `${m[0]} (${colorName(ws.color)} ${pct(ws.level)})` : `${colorName(ws.color)} ${pct(ws.level)}`;
   }
   function pinText(fi) {
@@ -2859,8 +2895,8 @@
   function lightWords(fi) {
     if (!project.stage.lit) return { light: '', etc: '' };
     const a = fi ? washOf(fi - 1) : null, b = washOf(fi);
-    const name = (w) => (w.level < 0.005 ? '암전' : `${hue(w.color)} 조명${w.level < 0.35 ? ' 약하게' : ''}`);
-    const same = a && a.color === b.color && Math.abs(a.level - b.level) < 0.005;
+    const name = (w) => (w.level < 0.005 ? '암전' : `${w.color2 ? `하수 ${hue(w.color)} + 상수 ${hue(w.color2)}` : hue(w.color)} 조명${w.level < 0.35 ? ' 약하게' : ''}`);
+    const same = a && a.color === b.color && (a.color2 || '') === (b.color2 || '') && Math.abs(a.level - b.level) < 0.005;
     const off = b.level < 0.005;
     const pins = outdoor() ? [] : project.lights.flatMap((o) => {
       const was = fi ? lightOf(fi - 1, o.id) : { level: 0 }, now = lightOf(fi, o.id);
@@ -3348,6 +3384,7 @@
   const MOODS = [
     ['밝게', '#ffffff', 1], ['보통', '#ffffff', 0.5], ['따뜻하게', '#ffb066', 0.6], ['차갑게', '#5aa2ff', 0.55],
     ['붉게', '#ff3b4e', 0.55], ['보라', '#a855f7', 0.55], ['어둡게', '#8fa8d8', 0.15], ['암전', '#ffffff', 0],
+    ['파랑·보라', '#3b82f6', 0.6, '#a855f7'], ['파랑·분홍', '#3b82f6', 0.6, '#ec4899'], ['빨강·파랑', '#ff3b4e', 0.6, '#3b82f6'], ['주황·보라', '#fb923c', 0.6, '#a855f7'],
   ];
   let lightUiFi = -2;
   const pct = (v) => `${Math.round(v * 100)}%`;
@@ -3368,9 +3405,12 @@
     $('#lHowBox').hidden = fi === 0;
     const ws = washOf(Math.max(0, fi));
     $('#lWashColor').value = ws.color;
+    $('#lDuo').checked = !!ws.color2;
+    $('#lWashColor2').value = ws.color2 || ws.color;
+    document.querySelectorAll('#lDuoBox .two').forEach((el) => { el.hidden = !ws.color2; });
     $('#lWashLevel').value = Math.round(ws.level * 100);
     $('#lWashPct').textContent = pct(ws.level);
-    document.querySelectorAll('#lMoods button').forEach((b, i) => b.classList.toggle('on', fi >= 0 && MOODS[i][1] === ws.color && Math.abs(MOODS[i][2] - ws.level) < 0.005));
+    document.querySelectorAll('#lMoods button').forEach((b, i) => b.classList.toggle('on', fi >= 0 && MOODS[i][1] === ws.color && (MOODS[i][3] || '') === (ws.color2 || '') && Math.abs(MOODS[i][2] - ws.level) < 0.005));
     const ul = $('#lightList');
     ul.innerHTML = '';
     if (!project.lights.length) {
@@ -3476,17 +3516,26 @@
       toast(`${fmtTime(c.time)}에 ${FX[type].name} 효과를 넣었습니다`);
     });
     const box = $('#lMoods');
-    for (const [name, color, level] of MOODS) {
+    for (const [name, color, level, color2] of MOODS) {
       const b = document.createElement('button');
       b.className = 'btn need-f';
-      b.innerHTML = `<i style="background:${color};opacity:${0.15 + 0.85 * level}"></i>${name}`;
-      b.addEventListener('click', () => { editLights(lightUiFi).wash = { color, level }; commit(); });
+      b.innerHTML = `<i style="background:${color2 ? `linear-gradient(90deg, ${color} 50%, ${color2} 50%)` : color};opacity:${0.15 + 0.85 * level}"></i>${name}`;
+      b.addEventListener('click', () => { editLights(lightUiFi).wash = { color, level, ...(color2 ? { color2 } : {}) }; commit(); });
       box.appendChild(b);
     }
     const wash = () => editLights(lightUiFi).wash;
     const c = $('#lWashColor'), v = $('#lWashLevel');
     c.addEventListener('input', () => { wash().color = c.value; drawStage(); });
     c.addEventListener('change', () => { wash().color = c.value; commit(); });
+    const c2 = $('#lWashColor2');
+    c2.addEventListener('input', () => { wash().color2 = c2.value; drawStage(); });
+    c2.addEventListener('change', () => { wash().color2 = c2.value; commit(); });
+    $('#lDuo').addEventListener('change', (e) => {
+      const ws = wash();
+      if (e.target.checked) ws.color2 = colorName(ws.color) === '분홍' ? '#3b82f6' : '#ec4899'; else delete ws.color2;
+      commit();
+    });
+    $('#btnDuoSwap').addEventListener('click', () => { const ws = wash(); [ws.color, ws.color2] = [ws.color2 || ws.color, ws.color]; commit(); });
     v.addEventListener('input', () => { wash().level = v.value / 100; $('#lWashPct').textContent = pct(v.value / 100); drawStage(); });
     v.addEventListener('change', () => commit());
     $('#lOn').addEventListener('change', (e) => { project.stage.lit = e.target.checked; commit(); });
