@@ -2469,13 +2469,14 @@
   /* ---------- 타임라인 조작 ---------- */
   let tdrag = null;
   function hitComment(x, y) {
-    if (Math.abs(y - TL.cy) > 9) return null;
-    let best = null, bd = 9;
+    if (Math.abs(y - TL.cy) > (touchMode ? 13 : 9)) return null;
+    let best = null, bd = touchMode ? 16 : 9;
     for (const c of project.comments) {
       const d = Math.abs(tx(c.time) - x);
       if (d <= bd) { bd = d; best = c; }
     }
-    return best;
+    if (best || hitFx(x, y)) return best;
+    return project.comments.filter((c) => x >= tx(c.time) && x <= tx(c.time + c.dur)).pop() || null; // 보이는 시간을 나타내는 줄
   }
   const hitFx = (x, y) => (project.stage.lit && Math.abs(y - TL.cy) <= 9 ? project.fx.find((c) => Math.abs(tx(c.time) - x) <= 9) : null);
   const hitLine = (x, y) => (y >= TL.top - 17 && y < TL.top - 1 ? project.lines.find((c) => c.time !== null && x >= tx(c.time) && x <= tx(c.time + c.dur)) : null);
@@ -2504,12 +2505,9 @@
     const cm = hitComment(x, y);
     if (cm) {
       S.selComment = cm.id;
-      seek(cm.time, true);
-      openTab('comments');
-      renderCommentList();
-      const li = document.querySelector(`#commentList li[data-id="${cm.id}"]`);
-      if (li) li.scrollIntoView({ block: 'nearest' });
-      tdrag = null;
+      tdrag = { kind: 'comment', id: cm.id, x, start0: cm.time, moved: false, fixed: S.playing };
+      tlCv.style.cursor = 'grabbing';
+      drawTimeline();
       return;
     }
     const fxHit = hitFx(x, y);
@@ -2533,6 +2531,7 @@
     const x = e.clientX - rect.left, y = e.clientY - rect.top;
     if (!tdrag) {
       const hit = S.playing ? null : hitBlock(x, y);
+      if (hitComment(x, y)) { tlCv.style.cursor = S.playing ? 'pointer' : 'grab'; return; }
       tlCv.style.cursor = hit ? (hit.part === 'end' ? 'ew-resize' : 'grab') : (y > tlCv.clientHeight - TL.rulerH ? 'grab' : 'text');
       return;
     }
@@ -2545,8 +2544,15 @@
     }
     if (tdrag.kind === 'scrub') { seek(tt(x), true); return; }
     const dt = (x - tdrag.x) / S.tl.pps;
-    if (!tdrag.moved && Math.abs(x - tdrag.x) < 4) return;
+    if (tdrag.fixed || (!tdrag.moved && Math.abs(x - tdrag.x) < 4)) return;
     tdrag.moved = true;
+    if (tdrag.kind === 'comment') { // 재생 위치도 따라가서 어느 순간인지 무대로 보면서 옮김
+      const c = project.comments.find((o) => o.id === tdrag.id);
+      if (!c) return;
+      c.time = round3(clamp(round1(tdrag.start0 + dt), 0, tlEnd()));
+      seek(c.time, true);
+      return;
+    }
     const list = fs();
     const i = idxOf(tdrag.id);
     const f = list[i];
@@ -2565,6 +2571,20 @@
   function endTlDrag() {
     if (!tdrag) return;
     if (tdrag.kind === 'pan' && !tdrag.moved && tdrag.tapT != null) seek(tdrag.tapT, true);
+    if (tdrag.kind === 'comment') {
+      const c = project.comments.find((o) => o.id === tdrag.id);
+      if (c && tdrag.moved) {
+        project.comments.sort((a, b) => a.time - b.time);
+        commit();
+      } else if (c) {
+        seek(c.time, true);
+        openTab('comments');
+      }
+      renderCommentList();
+      const li = c && document.querySelector(`#commentList li[data-id="${c.id}"]`);
+      if (li && li.offsetParent) li.scrollIntoView({ block: 'nearest' });
+      tlCv.style.cursor = '';
+    }
     if (tdrag.kind === 'move' || tdrag.kind === 'resize') {
       if (tdrag.moved) commit();
       else {
