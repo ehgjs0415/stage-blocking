@@ -162,7 +162,7 @@ input[type=color] { width: 36px; height: 34px; padding: 2px; border: 1px solid v
 .time { font-variant-numeric: tabular-nums; min-width: 70px; text-align: center; color: var(--muted); }
 .toggle { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; cursor: pointer; }
 
-.timeline-wrap { position: relative; height: 120px; background: #0d1014; border-top: 1px solid var(--line); }
+.timeline-wrap { position: relative; height: calc(120px + var(--rows, 0px)); background: #0d1014; border-top: 1px solid var(--line); }
 #timeline { width: 100%; height: 100%; display: block; touch-action: none; }
 .tl-zoom { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 4px; }
 
@@ -313,7 +313,7 @@ button, select, input, label, canvas { touch-action: manipulation; -webkit-tap-h
   .del-btn, .dancer-list .del { font-size: 18px; padding: 4px 8px; }
   .tab-page label.check input { width: 20px; height: 20px; }
   .toggle input { width: 18px; height: 18px; }
-  .timeline-wrap { height: 132px; }
+  .timeline-wrap { height: calc(132px + var(--rows, 0px)); }
 }
 
 /* ── 아이패드 세로·작은 창: 왼쪽 패널은 서랍으로 ── */
@@ -362,9 +362,17 @@ button, select, input, label, canvas { touch-action: manipulation; -webkit-tap-h
   .stage-badge { font-size: 12px; max-width: 58%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .comment-overlay { bottom: 34px; max-width: 92%; }
   .comment-overlay div { font-size: 13px; }
-  .timeline-wrap { height: 104px; }
+  .timeline-wrap { height: calc(104px + var(--rows, 0px)); }
   .tool { min-width: 64px; }
   dialog { max-width: 94vw; }
   .update-bar { top: auto; bottom: 300px; }
   .toast { bottom: 240px; max-width: 90vw; white-space: normal; text-align: center; border-radius: 14px; }
+}
+
+/* 폰을 가로로 눕힌 낮은 화면 */
+@media (max-height: 500px) {
+  .stage-wrap { min-height: 150px; }
+  .timeline-wrap { height: calc(108px + var(--rows, 0px)); flex-shrink: 0; }
+  .tools { flex-shrink: 0; }
+  .tool { padding-top: 2px; padding-bottom: 2px; }
 }

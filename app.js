@@ -1952,12 +1952,32 @@
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   /* ---------- 타임라인 그리기 ---------- */
-  const TL = { left: 12, top: 34, rulerH: 26, cy: 27 };
+  const TL = { left: 12, top: 34, rulerH: 26, cy: 27, rows: 0, lane: new Map() };
+  const ROW = 15; // 가사·대사 한 층의 높이
+  /** 시간이 겹치는 가사·대사를 서로 다른 층에 놓음. 0층이 대형 블록 바로 위 */
+  function stackLines() {
+    const max = window.innerHeight < 500 ? 2 : 6; // 더 많이 겹치면 맨 위층에 같이 둠
+    const ends = [];
+    TL.lane.clear();
+    for (const c of project.lines.filter((o) => o.time !== null).sort((a, b) => a.time - b.time)) {
+      let n = ends.findIndex((t) => t <= c.time + 1e-6);
+      if (n < 0) n = Math.min(ends.length, max - 1);
+      ends[n] = Math.max(ends[n] || 0, c.time + c.dur);
+      TL.lane.set(c.id, n);
+    }
+    // 끄는 동안에는 줄이지 않아야 화면이 들썩이지 않음
+    const rows = tdrag && tdrag.kind === 'mark' ? Math.max(TL.rows, ends.length) : ends.length;
+    if (rows !== TL.rows) {
+      TL.rows = rows;
+      tlCv.parentNode.style.setProperty('--rows', `${Math.max(0, rows - 1) * ROW}px`);
+    }
+    TL.top = rows ? 37 + rows * ROW : 34;
+  }
   const tx = (t) => TL.left + (t - S.tl.scroll) * S.tl.pps;
   const tt = (x) => (x - TL.left) / S.tl.pps + S.tl.scroll;
 
   function drawTimeline() {
-    TL.top = project.lines.some((c) => c.time !== null) ? 52 : 34; // 가사 줄이 들어갈 자리
+    stackLines();
     const { w, h } = fitCanvas(tlCv, tctx);
     const ctx = tctx;
     const top = TL.top, bot = h - TL.rulerH;
@@ -2045,8 +2065,8 @@
       if (c.time === null) continue;
       const x0 = tx(c.time), lw = Math.max(3, c.dur * S.tl.pps - 1);
       if (x0 + lw < 0 || x0 > w) continue;
-      const on = c.id === S.selLine;
-      roundRect(ctx, x0, TL.top - 15, lw, 13, 3);
+      const on = c.id === S.selLine, y0 = TL.top - ROW * (TL.lane.get(c.id) + 1);
+      roundRect(ctx, x0, y0, lw, 13, 3);
       ctx.fillStyle = on ? '#fde047' : c.kind === 'talk' ? 'rgba(125, 211, 252, .45)' : 'rgba(253, 224, 71, .4)';
       ctx.fill();
       if (lw > 14 && c.text) {
@@ -2056,7 +2076,7 @@
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = on ? '#1c1917' : '#fefce8';
-        ctx.fillText(c.text, x0 + 3, TL.top - 8);
+        ctx.fillText(c.text, x0 + 3, y0 + 7);
         ctx.restore();
       }
     }
@@ -2488,8 +2508,9 @@
       const c = project.comments.filter(inBar).pop(); // 보이는 시간을 나타내는 줄
       if (c) return { kind: 'comment', c };
     }
-    if (y >= TL.top - 17 && y < TL.top - 1) {
-      const c = MARKS.line.list().filter(inBar).pop();
+    if (TL.rows && y >= TL.top - ROW * TL.rows - 2 && y < TL.top - 1) {
+      const n = Math.min(TL.rows - 1, Math.floor((TL.top - 1 - y) / ROW));
+      const c = MARKS.line.list().filter((o) => TL.lane.get(o.id) === n && inBar(o)).pop();
       if (c) return { kind: 'line', c };
     }
     return null;
@@ -2606,6 +2627,7 @@
       }
     }
     tdrag = null;
+    drawTimeline();
   }
   tlCv.addEventListener('pointerup', endTlDrag);
   tlCv.addEventListener('pointercancel', endTlDrag);
